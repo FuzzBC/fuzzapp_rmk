@@ -1,218 +1,144 @@
-#pragma once
-// DebugConfig.h - compile-time debug/verbose switches, one pair per module,
-// ALL OFF (0) by default. Flip a module's DBG_<NAME> to 1 for normal debug
-// detail (state transitions, decisions, results) or DBG_<NAME>_V to 1 for
-// verbose detail (per-tick/per-frame/per-byte) while actively diagnosing
-// that module, then set both back to 0 - these are NOT meant to ship
-// enabled. Mirrors the original firmware's ENABLE_LOG_X / ENABLE_LOG_X_
-// VERBOSE #ifdef pattern, adapted to this rebuild's module split and
-// routed through the same termMsgLog() channel as everything else (Serial
-// mirror, Telnet mirror - gated further by SET_TELNET_VERBOSITY>=1 - and
-// the UDP/MQTT LOG frame) instead of a Serial-only path, so enabling a
-// flag doesn't need any transport rewiring, just a recompile+reflash.
-//
-// Zero cost when off: the DLOG_<mod>()/DLOGV_<mod>() macros below expand
-// to nothing when their flag is 0, at the preprocessor level - a disabled
-// call site's arguments are never evaluated, formatted, or linked in.
-//
-// Usage in a module's .cpp (already includes AppLink.h for APP::termMsgLog
-// and Globals.h for this header, both pulled in by nearly every module):
-//   DLOG_TV("pin read [%d] debounced", pin);           // normal tier
-//   DLOGV_TV("raw pin sample [%d] at [%lu] ms", pin, millis()); // verbose tier
+#pragma once                                                          // include this header only once per source file
+#include <Arduino.h>                                                    // core Arduino types
+/**
+ * File: DebugConfig.h
+ * Description: RUNTIME debug/verbose switches, one pair per module, ALL
+ *              OFF by default. Flip a module's normal tier on for
+ *              state-transition/decision/result detail, or its verbose
+ *              tier for per-tick/per-frame/per-byte detail, via
+ *              SET_DEBUG_FLAGS (see AppLink.cpp) - from the phone app's
+ *              debug grid or the TestMode HTA tool, no recompile needed.
+ *              Not persisted: resets to all-off on every reboot, same as
+ *              SET_TELNET_ENABLE/SET_TELNET_VERBOSITY, so a flag left on
+ *              during a debugging session can't linger unnoticed after a
+ *              power cycle.
+ *
+ *              This was compile-time-only (#if DBG_X, code not even
+ *              linked in when off) before this - genuinely zero-cost when
+ *              off, but needed a recompile+reflash to change. Runtime
+ *              control needed the tradeoff the other way: every
+ *              DLOG_x()/DLOGV_x() call site's code and string literals
+ *              are now always compiled in (permanent, small flash cost),
+ *              and the check moves to a cheap `if` at each call site
+ *              instead of vanishing entirely - board has headroom for
+ *              this (see build size). Routed through the same
+ *              termMsgLog() channel as everything else (Serial mirror,
+ *              Telnet mirror - gated further by SET_TELNET_VERBOSITY>=1 -
+ *              and the UDP/MQTT LOG frame).
+ *
+ *              Usage in a module's .cpp (already includes AppLink.h for
+ *              APP::termMsgLog and Globals.h for this header, both pulled
+ *              in by nearly every module):
+ *                DLOG_TV("pin read [%d] debounced", pin);           // normal tier
+ *                DLOGV_TV("raw pin sample [%d] at [%lu] ms", pin, millis()); // verbose tier
+ * Author: FuzzBC
+ * Date: 2026-08-27
+ */
 
-#define DBG_NET          0   // Net.cpp - WiFi connect/reconnect/RTC sync
-#define DBG_NET_V        0
-#define DBG_LED          0   // Led.cpp - refresh/shuffle/effects
-#define DBG_LED_V        0
-#define DBG_TV           0   // Tv.cpp - on/off/status pin debounce
-#define DBG_TV_V         0
-#define DBG_MOTION       0   // Motion.cpp - sensor state machine
-#define DBG_MOTION_V     0
-#define DBG_HB           0   // Hb.cpp - heartbeat animation phases
-#define DBG_HB_V         0
-#define DBG_EE           0   // Eeprom.cpp - read/write/CRC/self-test
-#define DBG_EE_V         0
-#define DBG_UDPRAW       0   // Udpraw.cpp - ambilight UDP frames
-#define DBG_UDPRAW_V     0
-#define DBG_BME          0   // Bme.cpp - sensor reads
-#define DBG_BME_V        0
-#define DBG_LISENS       0   // Lisens.cpp - ambient light sensor
-#define DBG_LISENS_V     0
-#define DBG_APP          0   // AppLink.cpp - phone command dispatch
-#define DBG_APP_V        0
-#define DBG_DIF          0   // DifLink.cpp - diffuser relay/commands
-#define DBG_DIF_V        0
-#define DBG_MQTT         0   // Mqtt.cpp - cloud publish/subscribe
-#define DBG_MQTT_V       0
-#define DBG_MQTTCRED     0   // MqttCred.cpp - credential provisioning
-#define DBG_MQTTCRED_V   0
-#define DBG_TELNET       0   // Telnet.cpp - session/command handling
-#define DBG_TELNET_V     0
-#define DBG_TASK         0   // Scheduler.cpp - task add/kill/run
-#define DBG_TASK_V       0
+namespace DBG {                                                         // runtime debug-flag subsystem namespace
 
-// ---- Macro pairs: real call when the flag is 1, no-op (unevaluated) when 0 ----
-#if DBG_NET
-  #define DLOG_NET(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_NET, "NET", __func__, __VA_ARGS__)
-#else
-  #define DLOG_NET(...)   ((void)0)
-#endif
-#if DBG_NET_V
-  #define DLOGV_NET(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_NET, "NET", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_NET(...)  ((void)0)
-#endif
+// Order here is the wire protocol's module index (SET_DEBUG_FLAGS'
+// `module` field / TELEM_DEBUG_FLAGS' bit position) - the app and
+// TestMode HTA both hard-code this same order, so it must not be
+// reordered without updating them too (SettingsManager.SET_Debug-style
+// list on the app side, data.js's module list on the HTA side).
+enum Module {                                                            // wire-protocol module index, order is contractual (see comment above)
+    MOD_NET = 0, MOD_LED, MOD_TV, MOD_MOTION, MOD_HB, MOD_EE, MOD_UDPRAW, // modules 0-6
+    MOD_BME, MOD_LISENS, MOD_APP, MOD_DIF, MOD_MQTT, MOD_MQTTCRED,       // modules 7-12
+    MOD_TELNET, MOD_TASK,                                                // modules 13-14
+    MOD_COUNT                                                            // sentinel - total number of modules
+};
 
-#if DBG_LED
-  #define DLOG_LED(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_LED, "LED", __func__, __VA_ARGS__)
-#else
-  #define DLOG_LED(...)   ((void)0)
-#endif
-#if DBG_LED_V
-  #define DLOGV_LED(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_LED, "LED", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_LED(...)  ((void)0)
-#endif
+extern uint16_t NormalMask;    // bit i = Module i's normal tier is live
+extern uint16_t VerboseMask;   // bit i = Module i's verbose tier is live
+extern uint32_t EnabledSinceMs; // millis() timestamp of the transition from "all off" to "something on" - meaningless while AnyOn() is false
 
-#if DBG_TV
-  #define DLOG_TV(...)    APP::termMsgLog(APP_LOG_DBG, APP_SRC_TV, "TV", __func__, __VA_ARGS__)
-#else
-  #define DLOG_TV(...)    ((void)0)
-#endif
-#if DBG_TV_V
-  #define DLOGV_TV(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_TV, "TV", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_TV(...)   ((void)0)
-#endif
+/**
+ * Checks whether a module's normal (non-verbose) debug tier is enabled.
+ *
+ * @param m The module to check.
+ * @returns true if bit m of NormalMask is set, false otherwise.
+ */
+inline bool Normal(Module m)  { return (NormalMask  >> m) & 1; }       // test bit m of the normal-tier mask
 
-#if DBG_MOTION
-  #define DLOG_MOTION(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_MOTION, "MOTION", __func__, __VA_ARGS__)
-#else
-  #define DLOG_MOTION(...)  ((void)0)
-#endif
-#if DBG_MOTION_V
-  #define DLOGV_MOTION(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_MOTION, "MOTION", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_MOTION(...) ((void)0)
-#endif
+/**
+ * Checks whether a module's verbose debug tier is enabled.
+ *
+ * @param m The module to check.
+ * @returns true if bit m of VerboseMask is set, false otherwise.
+ */
+inline bool Verbose(Module m) { return (VerboseMask >> m) & 1; }       // test bit m of the verbose-tier mask
 
-#if DBG_HB
-  #define DLOG_HB(...)    APP::termMsgLog(APP_LOG_DBG, APP_SRC_HB, "HB", __func__, __VA_ARGS__)
-#else
-  #define DLOG_HB(...)    ((void)0)
-#endif
-#if DBG_HB_V
-  #define DLOGV_HB(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_HB, "HB", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_HB(...)   ((void)0)
-#endif
+/**
+ * Checks whether any module has any debug tier currently enabled.
+ *
+ * @returns true if NormalMask or VerboseMask has any bit set, false if every module is fully off.
+ */
+inline bool AnyOn()           { return NormalMask || VerboseMask; }    // true if either mask has any bit set
 
-#if DBG_EE
-  #define DLOG_EE(...)    APP::termMsgLog(APP_LOG_DBG, APP_SRC_EE, "EE", __func__, __VA_ARGS__)
-#else
-  #define DLOG_EE(...)    ((void)0)
-#endif
-#if DBG_EE_V
-  #define DLOGV_EE(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_EE, "EE", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_EE(...)   ((void)0)
-#endif
+/** Sets one module's flags. Out-of-range module ids are ignored. Stamps
+    EnabledSinceMs on the all-off -> something-on transition, for
+    AppLink.cpp's T_DebugFlagsWatchdog (10-minute hard ceiling, see
+    DEBUG_FLAGS_MAX_ON_MS). Does NOT itself send TELEM_DEBUG_FLAGS - see
+    AppLink.cpp's SET_DEBUG_FLAGS handler, which calls this then pushes the
+    fresh mask back so the UI stays in sync.
+    @param m The module whose flags to set.
+    @param normal New state for the module's normal debug tier.
+    @param verbose New state for the module's verbose debug tier.
+    @returns void — updates NormalMask/VerboseMask (and EnabledSinceMs on the off->on edge) as a side effect. */
+void Set(Module m, bool normal, bool verbose);                        // switches the two debug levels of one module
 
-#if DBG_UDPRAW
-  #define DLOG_UDPRAW(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_UDPRAW, "UDPRAW", __func__, __VA_ARGS__)
-#else
-  #define DLOG_UDPRAW(...)  ((void)0)
-#endif
-#if DBG_UDPRAW_V
-  #define DLOGV_UDPRAW(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_UDPRAW, "UDPRAW", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_UDPRAW(...) ((void)0)
-#endif
+/** Clears every module's flags at once - used by T_DebugFlagsWatchdog when
+    the 10-minute ceiling is hit or no channel (app/Telnet/Serial) is
+    actually connected to see the output anymore. Same "does not send
+    TELEM_DEBUG_FLAGS" contract as Set().
+    @returns void — zeroes NormalMask and VerboseMask as a side effect. */
+void ClearAll();                                                      // switches every debug flag off
 
-#if DBG_BME
-  #define DLOG_BME(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_BME, "BME", __func__, __VA_ARGS__)
-#else
-  #define DLOG_BME(...)   ((void)0)
-#endif
-#if DBG_BME_V
-  #define DLOGV_BME(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_BME, "BME", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_BME(...)  ((void)0)
-#endif
+} // namespace DBG
 
-#if DBG_LISENS
-  #define DLOG_LISENS(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_LUX, "LISENS", __func__, __VA_ARGS__)
-#else
-  #define DLOG_LISENS(...)  ((void)0)
-#endif
-#if DBG_LISENS_V
-  #define DLOGV_LISENS(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_LUX, "LISENS", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_LISENS(...) ((void)0)
-#endif
+// ---- Macro pairs: real call gated by a runtime check, one per module ----
+#define DLOG_NET(...)        do { if (DBG::Normal(DBG::MOD_NET))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_NET, "NET", __func__, __VA_ARGS__); } while (0)   // NET normal-tier log
+#define DLOGV_NET(...)       do { if (DBG::Verbose(DBG::MOD_NET))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_NET, "NET", __func__, __VA_ARGS__); } while (0)   // NET verbose-tier log
 
-#if DBG_APP
-  #define DLOG_APP(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_APP, "APP", __func__, __VA_ARGS__)
-#else
-  #define DLOG_APP(...)   ((void)0)
-#endif
-#if DBG_APP_V
-  #define DLOGV_APP(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_APP, "APP", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_APP(...)  ((void)0)
-#endif
+#define DLOG_LED(...)        do { if (DBG::Normal(DBG::MOD_LED))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_LED, "LED", __func__, __VA_ARGS__); } while (0)   // LED normal-tier log
+#define DLOGV_LED(...)       do { if (DBG::Verbose(DBG::MOD_LED))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_LED, "LED", __func__, __VA_ARGS__); } while (0)   // LED verbose-tier log
 
-#if DBG_DIF
-  #define DLOG_DIF(...)   APP::termMsgLog(APP_LOG_DBG, APP_SRC_DIF, "DIF", __func__, __VA_ARGS__)
-#else
-  #define DLOG_DIF(...)   ((void)0)
-#endif
-#if DBG_DIF_V
-  #define DLOGV_DIF(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_DIF, "DIF", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_DIF(...)  ((void)0)
-#endif
+#define DLOG_TV(...)         do { if (DBG::Normal(DBG::MOD_TV))        APP::termMsgLog(APP_LOG_DBG, APP_SRC_TV, "TV", __func__, __VA_ARGS__); } while (0)     // TV normal-tier log
+#define DLOGV_TV(...)        do { if (DBG::Verbose(DBG::MOD_TV))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_TV, "TV", __func__, __VA_ARGS__); } while (0)     // TV verbose-tier log
 
-#if DBG_MQTT
-  #define DLOG_MQTT(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTT", __func__, __VA_ARGS__)
-#else
-  #define DLOG_MQTT(...)  ((void)0)
-#endif
-#if DBG_MQTT_V
-  #define DLOGV_MQTT(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTT", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_MQTT(...) ((void)0)
-#endif
+#define DLOG_MOTION(...)     do { if (DBG::Normal(DBG::MOD_MOTION))    APP::termMsgLog(APP_LOG_DBG, APP_SRC_MOTION, "MOTION", __func__, __VA_ARGS__); } while (0) // MOTION normal-tier log
+#define DLOGV_MOTION(...)    do { if (DBG::Verbose(DBG::MOD_MOTION))   APP::termMsgLog(APP_LOG_DBG, APP_SRC_MOTION, "MOTION", __func__, __VA_ARGS__); } while (0) // MOTION verbose-tier log
 
-#if DBG_MQTTCRED
-  #define DLOG_MQTTCRED(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTTCRED", __func__, __VA_ARGS__)
-#else
-  #define DLOG_MQTTCRED(...)  ((void)0)
-#endif
-#if DBG_MQTTCRED_V
-  #define DLOGV_MQTTCRED(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTTCRED", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_MQTTCRED(...) ((void)0)
-#endif
+#define DLOG_HB(...)         do { if (DBG::Normal(DBG::MOD_HB))        APP::termMsgLog(APP_LOG_DBG, APP_SRC_HB, "HB", __func__, __VA_ARGS__); } while (0)     // HB normal-tier log
+#define DLOGV_HB(...)        do { if (DBG::Verbose(DBG::MOD_HB))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_HB, "HB", __func__, __VA_ARGS__); } while (0)     // HB verbose-tier log
 
-#if DBG_TELNET
-  #define DLOG_TELNET(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "TELNET", __func__, __VA_ARGS__)
-#else
-  #define DLOG_TELNET(...)  ((void)0)
-#endif
-#if DBG_TELNET_V
-  #define DLOGV_TELNET(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "TELNET", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_TELNET(...) ((void)0)
-#endif
+#define DLOG_EE(...)         do { if (DBG::Normal(DBG::MOD_EE))        APP::termMsgLog(APP_LOG_DBG, APP_SRC_EE, "EE", __func__, __VA_ARGS__); } while (0)     // EE normal-tier log
+#define DLOGV_EE(...)        do { if (DBG::Verbose(DBG::MOD_EE))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_EE, "EE", __func__, __VA_ARGS__); } while (0)     // EE verbose-tier log
 
-#if DBG_TASK
-  #define DLOG_TASK(...)  APP::termMsgLog(APP_LOG_DBG, APP_SRC_TASK, "TASK", __func__, __VA_ARGS__)
-#else
-  #define DLOG_TASK(...)  ((void)0)
-#endif
-#if DBG_TASK_V
-  #define DLOGV_TASK(...) APP::termMsgLog(APP_LOG_DBG, APP_SRC_TASK, "TASK", __func__, __VA_ARGS__)
-#else
-  #define DLOGV_TASK(...) ((void)0)
-#endif
+#define DLOG_UDPRAW(...)     do { if (DBG::Normal(DBG::MOD_UDPRAW))    APP::termMsgLog(APP_LOG_DBG, APP_SRC_UDPRAW, "UDPRAW", __func__, __VA_ARGS__); } while (0) // UDPRAW normal-tier log
+#define DLOGV_UDPRAW(...)    do { if (DBG::Verbose(DBG::MOD_UDPRAW))   APP::termMsgLog(APP_LOG_DBG, APP_SRC_UDPRAW, "UDPRAW", __func__, __VA_ARGS__); } while (0) // UDPRAW verbose-tier log
+
+#define DLOG_BME(...)        do { if (DBG::Normal(DBG::MOD_BME))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_BME, "BME", __func__, __VA_ARGS__); } while (0)   // BME normal-tier log
+#define DLOGV_BME(...)       do { if (DBG::Verbose(DBG::MOD_BME))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_BME, "BME", __func__, __VA_ARGS__); } while (0)   // BME verbose-tier log
+
+#define DLOG_LISENS(...)     do { if (DBG::Normal(DBG::MOD_LISENS))    APP::termMsgLog(APP_LOG_DBG, APP_SRC_LUX, "LISENS", __func__, __VA_ARGS__); } while (0) // LISENS normal-tier log
+#define DLOGV_LISENS(...)    do { if (DBG::Verbose(DBG::MOD_LISENS))   APP::termMsgLog(APP_LOG_DBG, APP_SRC_LUX, "LISENS", __func__, __VA_ARGS__); } while (0) // LISENS verbose-tier log
+
+#define DLOG_APP(...)        do { if (DBG::Normal(DBG::MOD_APP))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_APP, "APP", __func__, __VA_ARGS__); } while (0)   // APP normal-tier log
+#define DLOGV_APP(...)       do { if (DBG::Verbose(DBG::MOD_APP))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_APP, "APP", __func__, __VA_ARGS__); } while (0)   // APP verbose-tier log
+
+#define DLOG_DIF(...)        do { if (DBG::Normal(DBG::MOD_DIF))       APP::termMsgLog(APP_LOG_DBG, APP_SRC_DIF, "DIF", __func__, __VA_ARGS__); } while (0)   // DIF normal-tier log
+#define DLOGV_DIF(...)       do { if (DBG::Verbose(DBG::MOD_DIF))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_DIF, "DIF", __func__, __VA_ARGS__); } while (0)   // DIF verbose-tier log
+
+#define DLOG_MQTT(...)       do { if (DBG::Normal(DBG::MOD_MQTT))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTT", __func__, __VA_ARGS__); } while (0)  // MQTT normal-tier log
+#define DLOGV_MQTT(...)      do { if (DBG::Verbose(DBG::MOD_MQTT))     APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTT", __func__, __VA_ARGS__); } while (0)  // MQTT verbose-tier log
+
+#define DLOG_MQTTCRED(...)   do { if (DBG::Normal(DBG::MOD_MQTTCRED))  APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTTCRED", __func__, __VA_ARGS__); } while (0) // MQTTCRED normal-tier log
+#define DLOGV_MQTTCRED(...)  do { if (DBG::Verbose(DBG::MOD_MQTTCRED)) APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "MQTTCRED", __func__, __VA_ARGS__); } while (0) // MQTTCRED verbose-tier log
+
+#define DLOG_TELNET(...)     do { if (DBG::Normal(DBG::MOD_TELNET))    APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "TELNET", __func__, __VA_ARGS__); } while (0) // TELNET normal-tier log
+#define DLOGV_TELNET(...)    do { if (DBG::Verbose(DBG::MOD_TELNET))   APP::termMsgLog(APP_LOG_DBG, APP_SRC_SYS, "TELNET", __func__, __VA_ARGS__); } while (0) // TELNET verbose-tier log
+
+#define DLOG_TASK(...)       do { if (DBG::Normal(DBG::MOD_TASK))      APP::termMsgLog(APP_LOG_DBG, APP_SRC_TASK, "TASK", __func__, __VA_ARGS__); } while (0) // TASK normal-tier log
+#define DLOGV_TASK(...)      do { if (DBG::Verbose(DBG::MOD_TASK))     APP::termMsgLog(APP_LOG_DBG, APP_SRC_TASK, "TASK", __func__, __VA_ARGS__); } while (0) // TASK verbose-tier log

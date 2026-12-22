@@ -3,7 +3,7 @@
  * GENERATED FILE - DO NOT EDIT.
  * Source of truth: _rmk_ArduinoSide/_rmk_Shared/protocol_table.json
  * Regenerate with: python _rmk_ArduinoSide/_rmk_Shared/tools/gen_protocol.py
- * See _rmk_docs/01_PROTOCOL.md for the full protocol specification.
+ * See _rmk_ArduinoSide/_rmk_Shared/01_PROTOCOL.md for the full protocol specification.
  */
 
 namespace Proto {
@@ -75,12 +75,20 @@ const char* OpcodeName(Opcode op) {
         case Opcode::TELEM_FAULTS: return "TELEM_FAULTS";
         case Opcode::TELEM_TEST_MODE: return "TELEM_TEST_MODE";
         case Opcode::TELEM_DEVICE_ID: return "TELEM_DEVICE_ID";
+        case Opcode::TELEM_DEBUG_FLAGS: return "TELEM_DEBUG_FLAGS";
+        case Opcode::WIDGET_STATUS_QUERY: return "WIDGET_STATUS_QUERY";
+        case Opcode::TELEM_WIDGET_STATUS: return "TELEM_WIDGET_STATUS";
+        case Opcode::SET_LIVE_MONITOR: return "SET_LIVE_MONITOR";
+        case Opcode::TELEM_LIVE_MONITOR: return "TELEM_LIVE_MONITOR";
         case Opcode::SET_AMBIENT_MODE: return "SET_AMBIENT_MODE";
         case Opcode::SET_TEST_MODE: return "SET_TEST_MODE";
         case Opcode::SET_TEST_DIFFUSER: return "SET_TEST_DIFFUSER";
         case Opcode::SET_TEST_LUX: return "SET_TEST_LUX";
         case Opcode::SET_TELNET_ENABLE: return "SET_TELNET_ENABLE";
         case Opcode::SET_TELNET_VERBOSITY: return "SET_TELNET_VERBOSITY";
+        case Opcode::SET_DEBUG_FLAGS: return "SET_DEBUG_FLAGS";
+        case Opcode::DEBUG_FLAGS_QUERY: return "DEBUG_FLAGS_QUERY";
+        case Opcode::SET_TEST_FAULTS: return "SET_TEST_FAULTS";
         case Opcode::SET_MQTT_CREDENTIALS: return "SET_MQTT_CREDENTIALS";
         case Opcode::DIFFUSER_STATUS_QUERY: return "DIFFUSER_STATUS_QUERY";
         case Opcode::DIFFUSER_HISTORY_QUERY: return "DIFFUSER_HISTORY_QUERY";
@@ -90,6 +98,7 @@ const char* OpcodeName(Opcode op) {
         case Opcode::DIFFUSER_TURN_ON: return "DIFFUSER_TURN_ON";
         case Opcode::DIFFUSER_PARFUM_START: return "DIFFUSER_PARFUM_START";
         case Opcode::DIFFUSER_PARFUM_CANCEL: return "DIFFUSER_PARFUM_CANCEL";
+        case Opcode::DIFFUSER_FORCE_SHUTDOWN: return "DIFFUSER_FORCE_SHUTDOWN";
         case Opcode::TELEM_DIFFUSER_STATUS: return "TELEM_DIFFUSER_STATUS";
         case Opcode::TELEM_DIFFUSER_HISTORY: return "TELEM_DIFFUSER_HISTORY";
         case Opcode::TELEM_DIFFUSER_USAGE: return "TELEM_DIFFUSER_USAGE";
@@ -390,6 +399,76 @@ bool Unpack(const uint8_t* in, size_t len, TelemDeviceIdPayload& out) {
     return true;
 }
 
+size_t Pack(const TelemDebugFlagsPayload& p, uint8_t* out) {
+    size_t i = 0;
+    out[i++] = (uint8_t)(p.normal_mask >> 8); out[i++] = (uint8_t)(p.normal_mask & 0xFF);
+    out[i++] = (uint8_t)(p.verbose_mask >> 8); out[i++] = (uint8_t)(p.verbose_mask & 0xFF);
+    return i;
+}
+bool Unpack(const uint8_t* in, size_t len, TelemDebugFlagsPayload& out) {
+    if (len < TELEM_DEBUG_FLAGS_SIZE) return false;
+    size_t i = 0;
+    out.normal_mask = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    out.verbose_mask = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    return true;
+}
+
+size_t Pack(const TelemWidgetStatusPayload& p, uint8_t* out) {
+    size_t i = 0;
+    out[i++] = (uint8_t)p.temp_c;
+    out[i++] = (uint8_t)p.humidity_pct;
+    out[i++] = (uint8_t)p.diffuser_pct;
+    out[i++] = (uint8_t)p.no_water;
+    return i;
+}
+bool Unpack(const uint8_t* in, size_t len, TelemWidgetStatusPayload& out) {
+    if (len < TELEM_WIDGET_STATUS_SIZE) return false;
+    size_t i = 0;
+    out.temp_c = (int8_t)in[i++];
+    out.humidity_pct = in[i++];
+    out.diffuser_pct = in[i++];
+    out.no_water = in[i++];
+    return true;
+}
+
+size_t Pack(const SetLiveMonitorPayload& p, uint8_t* out) {
+    size_t i = 0;
+    out[i++] = (uint8_t)p.on;
+    return i;
+}
+bool Unpack(const uint8_t* in, size_t len, SetLiveMonitorPayload& out) {
+    if (len < SET_LIVE_MONITOR_SIZE) return false;
+    size_t i = 0;
+    out.on = in[i++];
+    return true;
+}
+
+size_t Pack(const TelemLiveMonitorPayload& p, uint8_t* out) {
+    size_t i = 0;
+    out[i++] = (uint8_t)(p.tv_pin_raw >> 8); out[i++] = (uint8_t)(p.tv_pin_raw & 0xFF);
+    out[i++] = (uint8_t)p.tv_pin_state;
+    out[i++] = (uint8_t)p.motion_com;
+    out[i++] = (uint8_t)p.motion_bed;
+    out[i++] = (uint8_t)(p.light_raw >> 8); out[i++] = (uint8_t)(p.light_raw & 0xFF);
+    out[i++] = (uint8_t)p.light_bracket;
+    out[i++] = (uint8_t)p.rssi_dbm;
+    out[i++] = (uint8_t)(p.free_ram >> 8); out[i++] = (uint8_t)(p.free_ram & 0xFF);
+    return i;
+}
+bool Unpack(const uint8_t* in, size_t len, TelemLiveMonitorPayload& out) {
+    if (len < TELEM_LIVE_MONITOR_SIZE) return false;
+    size_t i = 0;
+    out.tv_pin_raw = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    out.tv_pin_state = in[i++];
+    out.motion_com = in[i++];
+    out.motion_bed = in[i++];
+    out.light_raw = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    out.light_bracket = in[i++];
+    out.rssi_dbm = (int8_t)in[i++];
+    out.free_ram = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    return true;
+}
+
 size_t Pack(const SetAmbientModePayload& p, uint8_t* out) {
     size_t i = 0;
     out[i++] = (uint8_t)p.on;
@@ -462,6 +541,34 @@ bool Unpack(const uint8_t* in, size_t len, SetTelnetVerbosityPayload& out) {
     return true;
 }
 
+size_t Pack(const SetDebugFlagsPayload& p, uint8_t* out) {
+    size_t i = 0;
+    out[i++] = (uint8_t)p.module;
+    out[i++] = (uint8_t)p.normal;
+    out[i++] = (uint8_t)p.verbose;
+    return i;
+}
+bool Unpack(const uint8_t* in, size_t len, SetDebugFlagsPayload& out) {
+    if (len < SET_DEBUG_FLAGS_SIZE) return false;
+    size_t i = 0;
+    out.module = in[i++];
+    out.normal = in[i++];
+    out.verbose = in[i++];
+    return true;
+}
+
+size_t Pack(const SetTestFaultsPayload& p, uint8_t* out) {
+    size_t i = 0;
+    out[i++] = (uint8_t)(p.mask >> 8); out[i++] = (uint8_t)(p.mask & 0xFF);
+    return i;
+}
+bool Unpack(const uint8_t* in, size_t len, SetTestFaultsPayload& out) {
+    if (len < SET_TEST_FAULTS_SIZE) return false;
+    size_t i = 0;
+    out.mask = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    return true;
+}
+
 size_t Pack(const DiffuserStatusQueryPayload& p, uint8_t* out) {
     size_t i = 0;
     out[i++] = (uint8_t)p.verbose;
@@ -509,6 +616,7 @@ size_t Pack(const TelemDiffuserStatusPayload& p, uint8_t* out) {
     out[i++] = (uint8_t)(p.avg_min >> 8); out[i++] = (uint8_t)(p.avg_min & 0xFF);
     out[i++] = (uint8_t)p.refill_count;
     out[i++] = (uint8_t)(p.lifetime_refills >> 8); out[i++] = (uint8_t)(p.lifetime_refills & 0xFF);
+    out[i++] = (uint8_t)p.forced_shutdown;
     return i;
 }
 bool Unpack(const uint8_t* in, size_t len, TelemDiffuserStatusPayload& out) {
@@ -521,6 +629,7 @@ bool Unpack(const uint8_t* in, size_t len, TelemDiffuserStatusPayload& out) {
     out.avg_min = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
     out.refill_count = in[i++];
     out.lifetime_refills = (uint16_t)((in[i] << 8) | in[i+1]); i += 2;
+    out.forced_shutdown = in[i++];
     return true;
 }
 

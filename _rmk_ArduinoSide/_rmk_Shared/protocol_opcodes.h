@@ -3,7 +3,7 @@
  * GENERATED FILE - DO NOT EDIT.
  * Source of truth: _rmk_ArduinoSide/_rmk_Shared/protocol_table.json
  * Regenerate with: python _rmk_ArduinoSide/_rmk_Shared/tools/gen_protocol.py
- * See _rmk_docs/01_PROTOCOL.md for the full protocol specification.
+ * See _rmk_ArduinoSide/_rmk_Shared/01_PROTOCOL.md for the full protocol specification.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -70,12 +70,20 @@ enum class Opcode : uint8_t {
     TELEM_FAULTS               = 0x34,  // link=B dir=telem ack=NONE
     TELEM_TEST_MODE            = 0x35,  // link=B dir=telem ack=NONE
     TELEM_DEVICE_ID            = 0x36,  // link=B dir=telem ack=NONE
+    TELEM_DEBUG_FLAGS          = 0x37,  // link=B dir=telem ack=NONE
+    WIDGET_STATUS_QUERY        = 0x38,  // link=B dir=cmd ack=NONE
+    TELEM_WIDGET_STATUS        = 0x39,  // link=B dir=telem ack=NONE
+    SET_LIVE_MONITOR           = 0x3A,  // link=B dir=cmd ack=FAST
+    TELEM_LIVE_MONITOR         = 0x3B,  // link=B dir=telem ack=NONE
     SET_AMBIENT_MODE           = 0x40,  // link=B dir=cmd ack=FAST
     SET_TEST_MODE              = 0x41,  // link=B dir=cmd ack=FAST
     SET_TEST_DIFFUSER          = 0x42,  // link=B dir=cmd ack=RELAY
     SET_TEST_LUX               = 0x43,  // link=B dir=cmd ack=FAST
     SET_TELNET_ENABLE          = 0x44,  // link=B dir=cmd ack=FAST
     SET_TELNET_VERBOSITY       = 0x45,  // link=B dir=cmd ack=FAST
+    SET_DEBUG_FLAGS            = 0x46,  // link=B dir=cmd ack=FAST
+    DEBUG_FLAGS_QUERY          = 0x47,  // link=B dir=cmd ack=NONE
+    SET_TEST_FAULTS            = 0x48,  // link=B dir=cmd ack=FAST
     SET_MQTT_CREDENTIALS       = 0x50,  // link=B dir=cmd ack=SLOW
     DIFFUSER_STATUS_QUERY      = 0x60,  // link=both dir=cmd ack=RELAY
     DIFFUSER_HISTORY_QUERY     = 0x61,  // link=both dir=cmd ack=RELAY
@@ -85,6 +93,7 @@ enum class Opcode : uint8_t {
     DIFFUSER_TURN_ON           = 0x65,  // link=both dir=cmd ack=RELAY
     DIFFUSER_PARFUM_START      = 0x66,  // link=both dir=cmd ack=RELAY
     DIFFUSER_PARFUM_CANCEL     = 0x67,  // link=both dir=cmd ack=RELAY
+    DIFFUSER_FORCE_SHUTDOWN    = 0x68,  // link=both dir=cmd ack=RELAY
     TELEM_DIFFUSER_STATUS      = 0x69,  // link=both dir=telem ack=NONE
     TELEM_DIFFUSER_HISTORY     = 0x6A,  // link=both dir=telem ack=NONE
     TELEM_DIFFUSER_USAGE       = 0x6B,  // link=both dir=telem ack=NONE
@@ -266,6 +275,45 @@ constexpr size_t TELEM_DEVICE_ID_SIZE = 12;
 size_t Pack(const TelemDeviceIdPayload& p, uint8_t* out);
 bool Unpack(const uint8_t* in, size_t len, TelemDeviceIdPayload& out);
 
+struct TelemDebugFlagsPayload {
+    uint16_t normal_mask;
+    uint16_t verbose_mask;
+};
+constexpr size_t TELEM_DEBUG_FLAGS_SIZE = 2 + 2;
+size_t Pack(const TelemDebugFlagsPayload& p, uint8_t* out);
+bool Unpack(const uint8_t* in, size_t len, TelemDebugFlagsPayload& out);
+
+struct TelemWidgetStatusPayload {
+    int8_t temp_c;
+    uint8_t humidity_pct;
+    uint8_t diffuser_pct;
+    uint8_t no_water;
+};
+constexpr size_t TELEM_WIDGET_STATUS_SIZE = 1 + 1 + 1 + 1;
+size_t Pack(const TelemWidgetStatusPayload& p, uint8_t* out);
+bool Unpack(const uint8_t* in, size_t len, TelemWidgetStatusPayload& out);
+
+struct SetLiveMonitorPayload {
+    uint8_t on;
+};
+constexpr size_t SET_LIVE_MONITOR_SIZE = 1;
+size_t Pack(const SetLiveMonitorPayload& p, uint8_t* out);
+bool Unpack(const uint8_t* in, size_t len, SetLiveMonitorPayload& out);
+
+struct TelemLiveMonitorPayload {
+    uint16_t tv_pin_raw;
+    uint8_t tv_pin_state;
+    uint8_t motion_com;
+    uint8_t motion_bed;
+    uint16_t light_raw;
+    uint8_t light_bracket;
+    int8_t rssi_dbm;
+    uint16_t free_ram;
+};
+constexpr size_t TELEM_LIVE_MONITOR_SIZE = 2 + 1 + 1 + 1 + 2 + 1 + 1 + 2;
+size_t Pack(const TelemLiveMonitorPayload& p, uint8_t* out);
+bool Unpack(const uint8_t* in, size_t len, TelemLiveMonitorPayload& out);
+
 struct SetAmbientModePayload {
     uint8_t on;
 };
@@ -308,6 +356,22 @@ constexpr size_t SET_TELNET_VERBOSITY_SIZE = 1;
 size_t Pack(const SetTelnetVerbosityPayload& p, uint8_t* out);
 bool Unpack(const uint8_t* in, size_t len, SetTelnetVerbosityPayload& out);
 
+struct SetDebugFlagsPayload {
+    uint8_t module;
+    uint8_t normal;
+    uint8_t verbose;
+};
+constexpr size_t SET_DEBUG_FLAGS_SIZE = 1 + 1 + 1;
+size_t Pack(const SetDebugFlagsPayload& p, uint8_t* out);
+bool Unpack(const uint8_t* in, size_t len, SetDebugFlagsPayload& out);
+
+struct SetTestFaultsPayload {
+    uint16_t mask;
+};
+constexpr size_t SET_TEST_FAULTS_SIZE = 2;
+size_t Pack(const SetTestFaultsPayload& p, uint8_t* out);
+bool Unpack(const uint8_t* in, size_t len, SetTestFaultsPayload& out);
+
 struct DiffuserStatusQueryPayload {
     uint8_t verbose;
 };
@@ -338,8 +402,9 @@ struct TelemDiffuserStatusPayload {
     uint16_t avg_min;
     uint8_t refill_count;
     uint16_t lifetime_refills;
+    uint8_t forced_shutdown;
 };
-constexpr size_t TELEM_DIFFUSER_STATUS_SIZE = 1 + 1 + 2 + 2 + 2 + 1 + 2;
+constexpr size_t TELEM_DIFFUSER_STATUS_SIZE = 1 + 1 + 2 + 2 + 2 + 1 + 2 + 1;
 size_t Pack(const TelemDiffuserStatusPayload& p, uint8_t* out);
 bool Unpack(const uint8_t* in, size_t len, TelemDiffuserStatusPayload& out);
 

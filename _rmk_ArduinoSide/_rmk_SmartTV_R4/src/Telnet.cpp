@@ -1,76 +1,201 @@
-#include "Telnet.h"
-#include "Globals.h"
-// APP::termMsgLog() for the one-line trace below - kept in (not "TEMP") on
-// purpose: live-tested and confirmed this client-accept branch never fires
-// on this board at all, even after a full TCP handshake AND the client
-// sending data - WiFiS3's WiFiServer::available() appears to just never
-// recognize a pending client here, unlike the identical pattern on the
-// Diffuser's ESP8266 core (confirmed working there). Root cause is inside
-// the WiFiS3 library, not this code - not chased further since the UDP/
-// MQTT LOG frame termMsgLog() always sends (see AppLink.cpp) already
-// covers live diagnostics without depending on this. Left wired in case a
-// future WiFiS3 update fixes it - this trace is how you'd confirm that.
-#include "AppLink.h"
+/**
+ * File:        Telnet.cpp
+ * Description: SmartTV's own remote Telnet debug console (single-slot,
+ *              same policy as the Diffuser's Telnet). Owns the
+ *              WiFiServer lifecycle, the single-client accept/evict
+ *              loop, its own liveness ping/pong protocol, and the
+ *              Mirror() sink Debug::print() feeds every Serial line
+ *              through. Enable state is app-controlled (SET_TELNET_ENABLE,
+ *              see AppLink.cpp) and never persisted - resets to OFF on
+ *              every reboot.
+ * Author:      FuzzBC
+ * Date:        2026-08-27
+ */
+#include "Telnet.h"                                                  // this file's own declarations
+#include "Globals.h"                                                 // TELNET_Srv, TELNET_Cli, TELNET::State
+// APP::sendWelcomeBanner()/termMsgLog() for the client-accept banner/trace
+// below. This client-accept branch is UNRELIABLE on this board, not
+// simply "never fires" as an earlier version of this comment claimed:
+// live-tested repeatedly (direct TCP connect + a UDP-triggered
+// termMsgLog() line that should arrive on the Telnet socket) - one
+// attempt got the line through cleanly, four immediately following
+// attempts (same board, same session, nothing else changed) got nothing
+// at all, TCP connect always reporting success regardless. WiFiS3's
+// WiFiServer::available() genuinely seems to recognize a pending client
+// only sometimes here. Root cause is inside the WiFiS3 library, not this
+// code; not chased further since the UDP/MQTT LOG frame termMsgLog()
+// always sends (see AppLink.cpp) and already covers live diagnostics
+// without depending on this working. Left wired since it clearly CAN
+// work - useful if a future WiFiS3 update makes it reliable.
+#include "AppLink.h"                                                 // APP::sendWelcomeBanner(), APP::termMsgLog
 
-namespace TELNET {
+namespace TELNET {                                                   // SmartTV's own remote Telnet console namespace
 
-/** Starts the WiFiServer listening on TELNET_PORT. Mirroring stays off
-    (TELNETx::Enabled defaults false, never persisted) until SetEnabled(true)
-    is called - see AppLink.cpp's SET_TELNET_ENABLE handler. Call once in
-    setup(), after WiFi connects. */
-void Setup() {
-    TELNET_Srv.begin();
+static uint32_t s_lastPingMs = 0;                                    // timestamp of the last liveness ping sent
+static uint32_t s_lastPongMs = 0;                                    // timestamp of the last liveness pong received
+static bool s_wasClientUp = false;                                   // last-seen client-connected state, for edge detection
+
+/**
+ * Starts the WiFiServer listening on TELNET_PORT. Mirroring stays off
+ * (TELNETx::Enabled defaults false, never persisted) until SetEnabled(true)
+ * is called - see AppLink.cpp's SET_TELNET_ENABLE handler. Call once in
+ * setup(), after WiFi connects.
+ *
+ * @returns void — starts the Telnet server as a side effect.
+ */
+void Setup() {                                                        // starts the WiFiServer listening on TELNET_PORT
+    TELNET_Srv.begin();                                                // start listening (mirroring itself stays disabled until armed)
 }
 
-/** Accepts a new client (evicting whatever was connected before - single
-    slot, same policy as the Diffuser's Telnet) and drops a dead one.
-    Call every loop() iteration. */
-void Loop() {
-    if (!TELNET::State.Enabled) {
-        if (TELNET_Cli.connected()) TELNET_Cli.stop();
-        return;
+/**
+ * Sends the liveness ping on LIVENESS_PING_MS while a client looks
+ * connected, and drains incoming bytes looking for the pong. A fresh
+ * connection gets the same optimistic grace period as Debug.cpp's Serial
+ * version - see its comment.
+ *
+ * @returns void — services the client liveness ping/pong protocol as a side effect.
+ */
+static void livenessTick() {                                         // services the connected client's liveness ping/pong protocol
+    bool isUp = IsClientConnected();                                   // current client-connected state
+    if (isUp && !s_wasClientUp) {                                      // fresh connection edge
+        s_lastPongMs = millis();                                        // optimistic grace - assume alive right away
+        s_lastPingMs = 0;                                               // force an immediate ping this tick
+    }
+    s_wasClientUp = isUp;                                               // remember this tick's state for the next edge check
+    if (!isUp) return;                                                  // nothing to do without a connected client
+
+    uint32_t now = millis();                                            // current timestamp
+    if ((uint32_t)(now - s_lastPingMs) >= LIVENESS_PING_MS) {           // due for another ping
+        DLOGV_TELNET("liveness ping sent");                             // verbose log of the ping
+        TELNET_Cli.write((uint8_t)LIVENESS_PING_BYTE);                  // send the ping byte
+        s_lastPingMs = now;                                              // record this ping's timestamp
+    }
+    while (TELNET_Cli.available() > 0) {                                // drain every waiting byte
+        if (TELNET_Cli.read() == LIVENESS_PONG_BYTE) {                  // a pong arrived
+            DLOGV_TELNET("liveness pong received");                     // verbose log of the pong
+            s_lastPongMs = now;                                          // refresh the liveness timestamp
+        }
+    }
+}
+
+/**
+ * Accepts a new client (evicting whatever was connected before - single
+ * slot, same policy as the Diffuser's Telnet) and drops a dead one.
+ * Call every loop() iteration.
+ *
+ * @returns void — accepts/evicts clients and services liveness as a side effect.
+ */
+void Loop() {                                                         // accepts/evicts the single Telnet client, services liveness
+    if (!TELNET::State.Enabled) {                                      // mirroring is currently disabled
+        if (TELNET_Cli.connected()) TELNET_Cli.stop();                 // drop any lingering client
+        return;                                                         // nothing more to do while disabled
     }
 
     // WiFiS3's WiFiServer has no hasClient() (unlike ESP8266/ESP32) -
     // available() itself is both the "is one waiting" check and the accept
     // step; it returns an unconnected WiFiClient when nothing's pending.
-    WiFiClient incoming = TELNET_Srv.available();
-    if (incoming) {
-        if (TELNET_Cli.connected()) TELNET_Cli.stop();
-        TELNET_Cli = incoming;
-        APP::termMsgLog(APP_LOG_WRN, APP_SRC_SYS, "APP", "Telnet::Loop", "client accepted, connected=[%d]", (int)TELNET_Cli.connected());
+    WiFiClient incoming = TELNET_Srv.available();                      // check for (and accept) a pending client
+    if (incoming) {                                                     // a new client is waiting
+        if (TELNET_Cli.connected()) TELNET_Cli.stop();                 // evict whatever was connected before - single slot
+        TELNET_Cli = incoming;                                          // adopt the new client
+        APP::termMsgLog(APP_LOG_WRN, APP_SRC_SYS, "APP", "Telnet::Loop", "client accepted, connected=[%d]", (int)TELNET_Cli.connected()); // log the accept (see class doc on its unreliability)
+        APP::sendWelcomeBanner("TELNET");                               // send the welcome banner to the new client
     }
+
+    livenessTick();                                                     // service the ping/pong protocol every tick
 }
 
-void SetEnabled(bool on) {
-    DLOG_TELNET("enabled [%d] -> [%d]", (int)TELNET::State.Enabled, (int)on);
-    TELNET::State.Enabled = on;
-    if (!on && TELNET_Cli.connected()) TELNET_Cli.stop();
+/**
+ * Enables or disables Telnet mirroring, stopping the client if disabling.
+ *
+ * @param on New enabled state.
+ * @returns void — toggles mirroring and may stop the client as a side effect.
+ */
+void SetEnabled(bool on) {                                           // enables/disables Telnet mirroring
+    DLOG_TELNET("enabled [%d] -> [%d]", (int)TELNET::State.Enabled, (int)on); // log the state transition
+    TELNET::State.Enabled = on;                                        // commit the new state
+    if (!on && TELNET_Cli.connected()) TELNET_Cli.stop();              // drop the client immediately if disabling
 }
 
-bool IsEnabled() {
-    return TELNET::State.Enabled;
+/**
+ * Reports whether Telnet mirroring is currently enabled.
+ *
+ * @returns Whether Telnet mirroring is enabled.
+ */
+bool IsEnabled() {                                                    // reports whether Telnet mirroring is enabled
+    return TELNET::State.Enabled;                                      // current cached state
 }
 
-void SetVerbosity(uint8_t level) {
-    TELNET::State.Verbosity = level;
+/**
+ * Reports whether a client is currently connected while mirroring is enabled.
+ *
+ * @returns true if enabled and the socket reports a connected client.
+ */
+bool IsClientConnected() {                                            // reports whether a client is currently connected
+    return TELNET::State.Enabled && TELNET_Cli && TELNET_Cli.connected(); // enabled AND a real, connected client socket
 }
 
-uint8_t Verbosity() {
-    return TELNET::State.Verbosity;
+/**
+ * Reports whether the connected client has answered a liveness ping recently.
+ *
+ * @returns Connected AND liveness pong received recently.
+ */
+bool IsClientResponsive() {                                          // reports whether the client is connected AND genuinely live
+    if (!IsClientConnected()) return false;                            // not even connected
+    return (uint32_t)(millis() - s_lastPongMs) < LIVENESS_TIMEOUT_MS; // true only if a pong arrived recently enough
 }
 
-/** Mirrors one line to the connected client - no-op while disabled or no
-    client is attached. Called by Debug::print(). */
-void Mirror(const char *line) {
+/**
+ * Sets the Telnet mirror verbosity level.
+ *
+ * @param level New verbosity level.
+ * @returns void — updates the verbosity level as a side effect.
+ */
+void SetVerbosity(uint8_t level) {                                   // sets the Telnet mirror verbosity level
+    TELNET::State.Verbosity = level;                                   // commit the new level
+}
+
+/**
+ * Returns the current Telnet mirror verbosity level.
+ *
+ * @returns Current Telnet verbosity level.
+ */
+uint8_t Verbosity() {                                                 // returns the current Telnet mirror verbosity level
+    return TELNET::State.Verbosity;                                    // current cached level
+}
+
+/**
+ * Mirrors one line to the connected client - no-op while disabled or no
+ * client is attached. Called by Debug::print().
+ *
+ * @param line The line to mirror (no newline appended).
+ * @returns void — writes to the connected client as a side effect.
+ */
+void Mirror(const char *line) {                                      // mirrors one line to the connected Telnet client
     // NOTE: deliberately no DLOG*_TELNET() call anywhere in this function -
     // termMsgLog() (AppLink.cpp) calls Mirror() to reach the Telnet client,
     // so any DLOG*_TELNET() call here would feed straight back into
     // termMsgLog() -> Mirror() again the instant DBG_TELNET(_V) is on and
     // SET_TELNET_VERBOSITY is raised to match - infinite recursion.
-    if (!TELNET::State.Enabled) return;
-    if (!TELNET_Cli || !TELNET_Cli.connected()) return;
-    TELNET_Cli.print(line);
+    if (!IsClientResponsive()) return;                                 // no-op while disabled/unconnected/unresponsive
+    TELNET_Cli.print(line);                                            // write the line to the client socket
+}
+
+/**
+ * DIAG_HEALTH CAT_TELNET - logs this module's full state: config and
+ * live console/client state.
+ *
+ * @returns void — logs the TELNET diagnostics as a side effect.
+ */
+void Debug() {                                                        // prints this module's settings and live state
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_SYS, "TELNET", __func__, "==== TELNET  config ===="); // section header
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_SYS, "TELNET", __func__, "Port [%d] liveness ping [%lu] ms timeout [%lu] ms", // report port, liveness ping, timeout
+        TELNET_PORT, (unsigned long)LIVENESS_PING_MS, (unsigned long)LIVENESS_TIMEOUT_MS);
+
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_SYS, "TELNET", __func__, "==== TELNET  state ===="); // section header
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_SYS, "TELNET", __func__, "Enabled [%s] verbosity [%d]", TELNET::State.Enabled ? "ON" : "OFF", TELNET::State.Verbosity); // report enabled, verbosity
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_SYS, "TELNET", __func__, "Client connected [%s] responsive [%s]", // report client connected, responsive
+        IsClientConnected() ? "yes" : "no", IsClientResponsive() ? "yes" : "no");
 }
 
 } // namespace TELNET
