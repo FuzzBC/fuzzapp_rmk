@@ -225,7 +225,7 @@ The values are `LIGHT_SENS_LUX`, `LIGHT_SENS_RISE` and `LIGHT_SENS_DROP` in `Glo
 | 0x46 | `SET_DEBUG_FLAGS` | → | module(1B, DebugConfig.h's Module enum 0=NET..14=TASK) + normal(1B) + verbose(1B) | FAST | interactive |
 | 0x47 | `DEBUG_FLAGS_QUERY` | → | — | none (reply is `TELEM_DEBUG_FLAGS`) | on demand (sync UI on open) |
 | 0x48 | `SET_TEST_FAULTS` | → | mask (2B, TELEM_FAULTS bit layout) | FAST | on demand (testing) |
-| 0x49 | `SET_TEST_NOTIFY` | → | kind (1B: 1-17 send that TV banner / 0 result of the last one) | FAST | on demand (testing), see section 10 |
+| 0x49 | `SET_TEST_NOTIFY` | → | kind (1B: 1-23 send that TV banner / 0 result of the last one) | FAST | on demand (testing), see section 10 |
 
 `SET_TEST_FAULTS` forces any combination of `TELEM_FAULTS` bits without
 reproducing each real condition - `mask=0` clears the override (back to
@@ -441,12 +441,16 @@ A banner is sent once when a state begins, and again only after it has been norm
 "Normal again" sends its own banner ("Back online", "OK again: 45.2 %"), but only if the problem was shown before.
 Out of water has none: the Diffuser leaves mode 5 for every new attempt, even with an empty tank.
 
-Two more banners do not report a problem:
+These banners do not report a problem:
 
 - **Welcome**: room temperature and humidity, about 20 s after the TV was turned on (not after a board restart).
 - **Perfume mode has finished**: `parfum_min` in `TELEM_DIFFUSER_STATUS` dropped to 0 at the planned time (15 s
   tolerance). An earlier end counts as cancelled and an end by empty tank as out of water; neither is announced. Dropped
   if the TV stays off for 10 minutes.
+- **Ambilight is on / off** (5 s on the screen): the stream has been running, or has been gone, for 3 s. The board itself
+  calls it gone after 5 s without a frame. Nothing is shown when it ends because the TV was turned off.
+- **Room Light**, `Lux : ● ● ○` (5 s on the screen): the level in `TELEM_LUX` has changed and stayed for 60 s. Level 1 is
+  `○ ○ ○`, level 4 is `● ● ●`. Not for the first level after a start, and not for changes while the TV is off.
 
 The water level is an estimate, not a measurement: `100 - usage_min * 100 / avg_min` from `TELEM_DIFFUSER_STATUS`, the
 same number the app shows. There is none before the first complete filling. If several levels were passed while the TV
@@ -468,6 +472,7 @@ checked, so a test with the TV off reports the real error.
 | 2 | Water is low (15 %) | 13 / 14 / 15 | Voltage too low / too high / OK again |
 | 3 / 4 / 5 | Diffuser out of water / offline / back online | 16 / 17 | Current too high / OK again |
 | 6 | Perfume mode has finished | 7 / 8 / 9 | Humidity too dry / too humid / OK again |
+| 18 / 19 | Ambilight on / off | 20 / 21 / 22 / 23 | Room Light, level 1 / 2 / 3 / 4 |
 
 Except for the welcome, the values are examples just outside the limits. ACK: `OK` stored, `BLOCKED` two banners are already
 waiting, `REJECTED` unknown kind. The banner is sent after the ACK, so the tool then asks with `kind=0`: `BLOCKED` still on its

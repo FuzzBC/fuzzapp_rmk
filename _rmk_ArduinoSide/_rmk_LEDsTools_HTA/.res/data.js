@@ -433,7 +433,9 @@ var SMARTTV_COMMANDS = [
       ['Diffuser', [[2, 'Water is low (15 %)'], [3, 'Out of water'], [4, 'Offline'], [5, 'Back online'], [6, 'Perfume finished']]],
       ['Humidity', [[7, 'Too dry'], [8, 'Too humid'], [9, 'OK again']]],
       ['Room temperature', [[10, 'Too cold'], [11, 'Too warm'], [12, 'OK again']]],
-      ['Power supply', [[13, 'Voltage too low'], [14, 'Voltage too high'], [15, 'Voltage OK again'], [16, 'Current too high'], [17, 'Current OK again']]]
+      ['Power supply', [[13, 'Voltage too low'], [14, 'Voltage too high'], [15, 'Voltage OK again'], [16, 'Current too high'], [17, 'Current OK again']]],
+      ['Ambilight', [[18, 'On'], [19, 'Off']]],
+      ['Room Light', [[20, 'Level 1'], [21, 'Level 2'], [22, 'Level 3'], [23, 'Level 4']]]
     ] },
 
   { id: 'SetAmbientMode', opcode: 'SET_AMBIENT_MODE', transport: 'udp', section: 'UDP :8472 - ambient/telnet', name: 'Toggle ambient mode', label: 'SET_AMBIENT_MODE',
