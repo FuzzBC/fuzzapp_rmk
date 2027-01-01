@@ -1442,6 +1442,8 @@
    */
   function buildTvBanners(host, spec, deviceKey) {
     var buttons = [], POLL_MS = 1000, GIVE_UP_MS = 100000;             // every button; time between two questions; the board drops a banner earlier than this
+    var PAUSE_S = 5, ALL_TEXT = 'Test all, 5 s between banners';       // free time on the screen between two banners of "Test all"
+    var all = [], run = null, allBtn = el('button', '', ALL_TEXT);     // every banner; counters while "Test all" runs; its button
     var status = el('div', 'tvb-status', 'Choose a banner.');          // the result line
     /**
      * Shows a result.
@@ -1451,14 +1453,23 @@
      */
     function say(kind, text) { status.className = 'tvb-status ' + kind; status.textContent = text; } // colour and text of the result line
     /**
-     * Shows a final result, keeps it in the activity log and frees the buttons.
+     * Shows a final result and keeps it in the activity log. Then frees the
+     * buttons, or plans the next banner of "Test all".
      * @param {string} kind - 'ok', 'warn' or 'bad'.
      * @param {string} text - the text.
+     * @param {boolean} [fatal] - true if the next banner would fail as well.
      * @returns {void}
      */
-    function done(kind, text) {
+    function done(kind, text, fatal) {
       say(kind, text);                                                 // show it
       Engine.logAppend('TV', kind === 'ok' ? 'recv' : 'err', 'TV banner test: ' + text); // the questions themselves are not logged
+      if (run && !fatal) {                                             // "Test all" goes on
+        if (kind === 'ok') run.shown++; else run.failed++;             // count it
+        if (run.halt || run.next >= all.length) { stop(); return; }    // that was the last one
+        run.timer = window.setTimeout(step, kind === 'ok' ? (all[run.next - 1].show + PAUSE_S) * 1000 : 1000); // when it has left the screen, and the pause is over
+        return;                                                        // the buttons stay locked
+      }
+      if (run) { run = null; allBtn.textContent = ALL_TEXT; }          // it makes no sense to go on
       buttons.forEach(function (b) { b.disabled = false; });           // ready for the next one
     }
     /**
@@ -1480,7 +1491,7 @@
         missed = ack ? 0 : missed + 1;                                 // one lost answer is not a problem yet
         if (ack === 'OK') done('ok', name + ': the TV accepted it.');  // on the screen
         else if (ack === 'REJECTED') done('bad', name + ': ' + (why || 'banner NOT shown') + '.'); // with the board's reason
-        else if (missed >= 5) done('bad', 'No answer from the board.'); // it is gone
+        else if (missed >= 5) done('bad', 'No answer from the board.', true); // it is gone
         else if (new Date().getTime() - from > GIVE_UP_MS) done('warn', name + ': no result.'); // should not happen
         else {
           if (new Date().getTime() - from > 3000) say('warn', name + ': waiting. The banner before it is still on the screen, or the TV app is being started.'); // explain the delay
@@ -1488,26 +1499,63 @@
         }
       });
     }
+    /**
+     * Sends one test banner.
+     * @param {number} kind - SET_TEST_NOTIFY kind.
+     * @param {string} name - the banner's name.
+     * @returns {void}
+     */
+    function test(kind, name) {                                        // sends one test banner
+      buttons.forEach(function (x) { x.disabled = true; });            // one test at a time
+      say('', name + ': sending…');                                    // immediate feedback
+      window.setTimeout(function () {                                  // let the line appear first, sending blocks the window
+        Engine.send(deviceKey, spec, Proto.packSetTestNotify(kind), {}, function (result) { // logged like every command
+          absorbEntries(deviceKey, result.entries || []);              // telemetry that came along
+          if (result.ackKind === 'ok') window.setTimeout(function () { ask(name, new Date().getTime(), 0); }, POLL_MS); // stored, now wait for the result
+          else if (result.ackKind === 'blocked') done('warn', 'Two banners are already waiting. Try again in a few seconds.'); // no room
+          else if (result.ackKind === 'unsupported' || result.ackKind === 'rejected') done('bad', 'The board does not know this test. Flash the new SmartTV sketch.', true); // old firmware
+          else if (result.ackKind === 'error') done('bad', 'The relay of this tool does not run. Close the tool and open it again.', true); // nothing was sent
+          else done('bad', 'No answer from the board.', true);         // timeout or no ACK
+        });
+      }, 30);
+    }
+    /**
+     * Sends the next banner of "Test all".
+     * @returns {void}
+     */
+    function step() {                                                  // next banner of the run
+      if (!run) return;                                                // stopped
+      if (!document.body.contains(host)) { run = null; return; }       // the panel was closed
+      run.timer = 0;                                                   // not in the pause any more
+      var b = all[run.next++];                                         // this one
+      test(b.kind, run.next + ' of ' + all.length + ' - ' + b.name);   // send it
+    }
+    /**
+     * Ends "Test all" and shows how many banners the TV accepted.
+     * @returns {void}
+     */
+    function stop() {                                                  // ends the run
+      var r = run, end = r.next >= all.length ? 'Finished' : 'Stopped'; // the counters
+      run = null; window.clearTimeout(r.timer);                        // no next one
+      allBtn.textContent = ALL_TEXT;                                   // the button starts again
+      done(r.failed ? 'warn' : 'ok', end + ': the TV accepted ' + r.shown + ' of ' + (r.shown + r.failed) + ' banners.'); // the sum
+    }
     host.appendChild(status);                                          // above the buttons, so it is always in view
+    allBtn.addEventListener('click', function () {                     // start or stop
+      if (run && run.timer) { stop(); return; }                        // in the pause, end at once
+      if (run) { run.halt = true; allBtn.textContent = 'Stopping…'; return; } // a banner is on its way, wait for its result
+      run = { next: 0, shown: 0, failed: 0, timer: 0, halt: false };   // counters of the run
+      allBtn.textContent = 'Stop';                                     // the same button ends it
+      step();                                                          // first one
+    });
+    host.appendChild(el('div', 'direct-row')).appendChild(allBtn);     // above the single ones
     spec.banners.forEach(function (group) {                            // one block per group
       host.appendChild(el('div', 'dbg-section', group[0]));            // its name
       var row = el('div', 'direct-row');                               // its buttons
       group[1].forEach(function (b) {                                  // [kind, text]
         var btn = el('button', '', b[1]), name = group[1].length > 1 ? group[0] + ', ' + b[1] : b[1]; // the button, and the name used in the result
-        btn.addEventListener('click', function () {
-          buttons.forEach(function (x) { x.disabled = true; });        // one test at a time
-          say('', name + ': sending…');                                // immediate feedback
-          window.setTimeout(function () {                              // let the line appear first, sending blocks the window
-            Engine.send(deviceKey, spec, Proto.packSetTestNotify(b[0]), {}, function (result) { // logged like every command
-              absorbEntries(deviceKey, result.entries || []);          // telemetry that came along
-              if (result.ackKind === 'ok') window.setTimeout(function () { ask(name, new Date().getTime(), 0); }, POLL_MS); // stored, now wait for the result
-              else if (result.ackKind === 'blocked') done('warn', 'Two banners are already waiting. Try again in a few seconds.'); // no room
-              else if (result.ackKind === 'unsupported' || result.ackKind === 'rejected') done('bad', 'The board does not know this test. Flash the new SmartTV sketch.'); // old firmware
-              else if (result.ackKind === 'error') done('bad', 'The relay of this tool does not run. Close the tool and open it again.'); // nothing was sent
-              else done('bad', 'No answer from the board.');           // timeout or no ACK
-            });
-          }, 30);
-        });
+        btn.addEventListener('click', function () { test(b[0], name); }); // send this one
+        all.push({ kind: b[0], name: name, show: group[2] || 10 });    // for "Test all"
         buttons.push(btn); row.appendChild(btn);                       // remember and show it
       });
       host.appendChild(row);
