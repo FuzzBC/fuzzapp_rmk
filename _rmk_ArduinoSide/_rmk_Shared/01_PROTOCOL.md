@@ -426,17 +426,17 @@ Separate from the binary protocol, except for the test command `SET_TEST_NOTIFY`
 - One connection attempt can hold the loop for about 0.3 s when nobody answers, at most one attempt per pass. Banners
   wait while a TV on/off effect runs, and are dropped if they cannot be started within about a minute.
 
-A banner is sent once when a state begins, and again only after it has been normal in between:
+The states are looked at once per second. A banner is sent once, as soon as a state begins, and again only after it has been normal in between:
 
-| Banner | Sent when | Must last | Normal again |
-|---|---|---|---|
-| Diffuser out of water | Diffuser status mode 5 | - | any other mode, silence does not count |
-| Diffuser water low | estimate falls to 15, 10, 5, 3 or 1 %, one banner each | - | refilled |
-| Diffuser offline | status polls stay unanswered while the board has WiFi | 30 s | it answers |
-| Humidity | below 35 % or above 70 % | 60 s | 37 % / 68 % |
-| Room temperature | below 18 °C or above 25 °C | 60 s | 18.5 °C / 24.5 °C |
-| Power supply, voltage | below 11 V or above 12.5 V | 3 s | 11.2 V / 12.3 V |
-| Power supply, current | above 3 A | 3 s | 2.8 A |
+| Banner | Sent when | Normal again |
+|---|---|---|
+| Diffuser out of water | Diffuser status mode 5 | any other mode, silence does not count |
+| Diffuser water low | estimate falls to 15, 10, 5, 3 or 1 %, one banner each | refilled |
+| Diffuser offline | one status poll stays unanswered while the board has WiFi | it answers |
+| Humidity | below 35 % or above 70 % | 37 % / 68 % |
+| Room temperature | below 18 °C or above 25 °C | 18.5 °C / 24.5 °C |
+| Power supply, voltage | below 11 V or above 12.5 V | 11.2 V / 12.3 V |
+| Power supply, current | above 3 A | 2.8 A |
 
 "Normal again" sends its own banner ("Back online", "OK again: 45.2 %"), but only if the problem was shown before.
 Out of water has none: the Diffuser leaves mode 5 for every new attempt, even with an empty tank.
@@ -447,9 +447,9 @@ These banners do not report a problem:
 - **Perfume mode has finished**: `parfum_min` in `TELEM_DIFFUSER_STATUS` dropped to 0 at the planned time (15 s
   tolerance). An earlier end counts as cancelled and an end by empty tank as out of water; neither is announced. Dropped
   if the TV stays off for 10 minutes.
-- **Ambilight is on / off** (5 s on the screen): the stream has been running, or has been gone, for 3 s. The board itself
-  calls it gone after 5 s without a frame. Nothing is shown when it ends because the TV was turned off.
-- **Room light**, title `LUX ● ● ○`, message `Room Light` (5 s on the screen): the level in `TELEM_LUX` has changed and stayed for 60 s. Level 1 is
+- **Ambilight is on / off** (5 s on the screen): as soon as the stream starts or ends. The board calls it ended
+  after 5 s without a frame. Nothing is shown when it ends because the TV was turned off.
+- **Room light**, title `LUX ● ● ○`, message `Room Light` (5 s on the screen): the level in `TELEM_LUX` has changed. Level 1 is
   `○ ○ ○`, level 4 is `● ● ●`. Not for the first level after a start, and not for changes while the TV is off.
 
 The water level is an estimate, not a measurement: `100 - usage_min * 100 / avg_min` from `TELEM_DIFFUSER_STATUS`, the

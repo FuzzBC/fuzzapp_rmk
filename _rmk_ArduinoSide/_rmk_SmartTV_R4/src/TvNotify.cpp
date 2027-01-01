@@ -42,11 +42,6 @@ static const int32_t  HUM_LOW   = 350,   HUM_HIGH  = 700,   HUM_BACK  = 20;  // 
 static const int32_t  TEMP_LOW  = 180,   TEMP_HIGH = 250,   TEMP_BACK = 5;   // 18 C and 25 C, normal again 0.5 C inside
 static const int32_t  VOLT_LOW  = 11000, VOLT_HIGH = 12500, VOLT_BACK = 200; // 11 V and 12.5 V, normal again 0.2 V inside
 static const int32_t  AMP_LOW   = -32000, AMP_HIGH = 3000,  AMP_BACK  = 200; // 3 A, no lower limit, normal again 0.2 A inside
-static const uint32_t CLIMATE_HOLD_MS  = 60000;                      // climate must stay outside this long
-static const uint32_t OFFLINE_HOLD_MS  = 30000;                      // diffuser must be silent this long
-static const uint32_t POWER_HOLD_MS    = 3000;                       // supply must stay outside this long
-static const uint32_t AMBI_HOLD_MS     = 3000;                        // ambilight stream must run, or stay away, this long
-static const uint32_t LUX_HOLD_MS      = 60000;                       // a new light level must stay this long
 static const uint8_t  WATER_LEVELS[]   = { 15, 10, 5, 3, 1 };         // estimated water left, percent; one banner at each of them
 static const uint32_t PERFUME_EARLY_MS = 15000;                      // an end this close to the planned time counts as finished, not as cancelled
 static const uint32_t PERFUME_KEEP_MS  = 600000;                     // "perfume finished" is old news after 10 minutes
@@ -84,10 +79,8 @@ static uint32_t g_pause   = 0;                                       // pause af
 
 /* --- watching --- */
 typedef struct Watch {                                               // memory of one watched state
-    int8_t   zone;                                                   // accepted state: 0 = normal, -1 = too low, 1 = too high or fault
-    int8_t   next;                                                   // state seen now, accepted after its hold time
+    int8_t   zone;                                                   // present state: 0 = normal, -1 = too low, 1 = too high or fault
     bool     due;                                                    // the banner for this state is still to be stored
-    uint32_t since;                                                  // when "next" was seen first
 } Watch;                                                             // type of one watched state
 static Watch   g_water, g_offline, g_hum, g_temp, g_volt, g_amp, g_ambi, g_lux; // one per event, all start as normal
 static uint8_t g_levels = 0;                                         // how many of WATER_LEVELS were announced since the last refill
@@ -301,21 +294,18 @@ static int8_t zoneOf(int32_t v, int32_t low, int32_t high, int32_t back, int8_t 
 }
 
 /**
- * Accepts a new state after its hold time. A return to normal is worth a
- * banner only if the problem was shown before.
+ * Notices a new state at once. A return to normal is worth a banner only
+ * if the problem was shown before.
  *
  * @param w    The watched state.
  * @param seen State seen now.
- * @param hold Time it must last, ms.
- * @param now  Current TimeNow snapshot.
- * @returns True while a banner for the accepted state is still to be sent;
- *          zone 0 then means "back to normal".
+ * @returns True while a banner for the state is still to be sent; zone 0
+ *          then means "back to normal".
  */
-static bool changed(Watch &w, int8_t seen, uint32_t hold, uint32_t now) { // accepts a new state after its hold time
-    if (seen != w.next) { w.next = seen; w.since = now; }             // something new, start its time
-    if (w.next != w.zone && (uint32_t)(now - w.since) >= hold) {      // it lasted long enough
-        w.due  = (w.next != 0) || !w.due;                             // a problem always, normal only if the problem was shown
-        w.zone = w.next;                                              // accept it
+static bool changed(Watch &w, int8_t seen) {                          // notices a new state
+    if (seen != w.zone) {                                             // something new
+        w.due  = (seen != 0) || !w.due;                               // a problem always, normal only if the problem was shown
+        w.zone = seen;                                                // remember it
     }
     return w.due && g_tvOn >= TV_READY_COUNT;                         // hold the banner back while the TV is off
 }
@@ -492,19 +482,19 @@ static void watch(uint32_t now) {                                     // looks a
     // Diffuser. While it is silent nobody knows its water, so that stays as it was.
     const bool silent = DIF::State.Mode == DIF_MODE_NO_RESPONSE;      // it does not answer
     const int8_t water = silent ? g_water.zone : (DIF::State.Mode == DIF_MODE_OUT_OF_WATER ? 1 : 0); // 1 = empty
-    if (changed(g_water, water, 0, now)) g_water.due = g_water.zone != 0 && !tvNotify("Diffuser", EMPTY_TEXT, SHOW_S); // the diffuser has already checked twice; no "OK again", it may only be trying once more
+    if (changed(g_water, water)) g_water.due = g_water.zone != 0 && !tvNotify("Diffuser", EMPTY_TEXT, SHOW_S); // the diffuser has already checked twice; no "OK again", it may only be trying once more
     const int8_t offline = NET::Connected_Cached() ? (silent ? 1 : 0) : g_offline.zone; // without our own WiFi we cannot tell
-    if (changed(g_offline, offline, OFFLINE_HOLD_MS, now)) g_offline.due = !tvNotify("Diffuser", g_offline.zone ? OFFLINE_TEXT : ONLINE_TEXT, SHOW_S); // silent, or back, for long enough
+    if (changed(g_offline, offline)) g_offline.due = !tvNotify("Diffuser", g_offline.zone ? OFFLINE_TEXT : ONLINE_TEXT, SHOW_S); // silent, or back
 
     waterLevel();                                                     // 15, 10, 5, 3 and 1 percent left
 
     // Ambilight. When the stream ends because the TV went off, nobody needs to read that later.
-    if (changed(g_ambi, UDPRAW::State.Status ? 1 : 0, AMBI_HOLD_MS, now)) g_ambi.due = !tvNotify("Ambilight", g_ambi.zone ? AMBI_ON_TEXT : AMBI_OFF_TEXT, AMBI_SHOW_S); // started or ended
+    if (changed(g_ambi, UDPRAW::State.Status ? 1 : 0)) g_ambi.due = !tvNotify("Ambilight", g_ambi.zone ? AMBI_ON_TEXT : AMBI_OFF_TEXT, AMBI_SHOW_S); // started or ended
     if (g_ambi.zone == 0 && g_tvOn < TV_READY_COUNT) g_ambi.due = false; // the TV is off, forget the end
 
     // Light level. The first one after a start is no change, and changes while the TV is off are not told later.
     const bool first = g_lux.zone == 0;                               // no level accepted yet
-    const bool tellIt = changed(g_lux, (int8_t)LISENS::State.Lux, LUX_HOLD_MS, now); // a new one stayed long enough
+    const bool tellIt = changed(g_lux, (int8_t)LISENS::State.Lux); // a new one
     if (first || g_tvOn < TV_READY_COUNT) g_lux.due = false;          // nothing to tell
     else if (tellIt) g_lux.due = !tellLux("Room Light", (uint8_t)g_lux.zone); // show the new level
 
@@ -512,20 +502,20 @@ static void watch(uint32_t now) {                                     // looks a
     const float hum = BME::State.Humidity, temp = BME::State.Temperature; // last readings
     if (!isnan(hum)) {                                                // a real humidity
         const int32_t v = lroundf(hum * 10.0f);                       // in tenths, as it is shown
-        if (changed(g_hum, zoneOf(v, HUM_LOW, HUM_HIGH, HUM_BACK, g_hum.zone), CLIMATE_HOLD_MS, now)) // outside for long enough
+        if (changed(g_hum, zoneOf(v, HUM_LOW, HUM_HIGH, HUM_BACK, g_hum.zone))) // outside, or back inside
             tell(g_hum, "Humidity", "Air too dry", "Air too humid", v, HUM_LOW, HUM_HIGH, "%"); // say so
     }
     if (!isnan(temp)) {                                               // a real temperature
         const int32_t v = lroundf(temp * 10.0f);                      // in tenths, as it is shown
-        if (changed(g_temp, zoneOf(v, TEMP_LOW, TEMP_HIGH, TEMP_BACK, g_temp.zone), CLIMATE_HOLD_MS, now)) // outside for long enough
+        if (changed(g_temp, zoneOf(v, TEMP_LOW, TEMP_HIGH, TEMP_BACK, g_temp.zone))) // outside, or back inside
             tell(g_temp, "Room temperature", "Too cold", "Too warm", v, TEMP_LOW, TEMP_HIGH, "\xC2\xB0" "C"); // say so
     }
 
     // Supply. No sensor is not a problem, and the stability test loads it on purpose.
     if (INA::State.Status == INA::NO_SENSOR || PWRTEST::Active()) return; // nothing to judge
     const int32_t mv = INA::State.MilliVolts, ma = INA::State.MilliAmps; // last reading
-    if (changed(g_volt, zoneOf(mv, VOLT_LOW, VOLT_HIGH, VOLT_BACK, g_volt.zone), POWER_HOLD_MS, now)) tellVolt(g_volt, "Power supply", mv); // outside, or back, for long enough
-    if (changed(g_amp, zoneOf(ma, AMP_LOW, AMP_HIGH, AMP_BACK, g_amp.zone), POWER_HOLD_MS, now)) tellAmp(g_amp, "Power supply", ma); // outside, or back, for long enough
+    if (changed(g_volt, zoneOf(mv, VOLT_LOW, VOLT_HIGH, VOLT_BACK, g_volt.zone))) tellVolt(g_volt, "Power supply", mv); // outside, or back inside
+    if (changed(g_amp, zoneOf(ma, AMP_LOW, AMP_HIGH, AMP_BACK, g_amp.zone))) tellAmp(g_amp, "Power supply", ma); // outside, or back inside
 }
 
 /**
