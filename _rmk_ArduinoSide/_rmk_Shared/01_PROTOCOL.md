@@ -201,6 +201,17 @@ diffuser and applies them only at the end. Nothing is written to the EEPROM.
 The sensor sits on the 12 V side: a drop on the 5 V converter's output does not
 show in these values.
 
+`TELEM_LUX` level: the board averages the light sensor over about 2 s (raw ADC, 0-4095, not real lux) and changes level at:
+
+| Level | Up to it at | Back down to it at |
+|---|---|---|
+| 1 | - | 38 or less |
+| 2 | 40 or more | 65 or less |
+| 3 | 80 or more | 110 or less |
+| 4 | 130 or more | - |
+
+The values are `LIGHT_SENS_LUX`, `LIGHT_SENS_RISE` and `LIGHT_SENS_DROP` in `Globals.cpp` of the SmartTV sketch.
+
 ### Ambient / Test Mode (0x40-0x4F, Link B)
 
 | Code | Name | Dir | Payload | ACK tier | Rate |

@@ -65,7 +65,6 @@ void Check(SCHED::TaskId taskId) {                                  // accumulat
         LISENS::State.Average = LISENS::State.SampleSum / LISENS::State.SampleCount; // compute the window's average reading
 
         const int avg = LISENS::State.Average;                         // this window's average reading
-        const int fix = LIGHT_SENSOR_LUX_FIX;                          // hysteresis margin
         const int numThresholds = 3;                                    // 3 thresholds define 4 brackets
 
         int nowLux = LISENS::State.Lux;                                // start from the current committed lux level
@@ -83,11 +82,10 @@ void Check(SCHED::TaskId taskId) {                                  // accumulat
         // -- PHASE 2: hysteresis --
         if (rawTarget > LISENS::State.Lux) {                           // raw bracket suggests brightening
             int thresholdIdx = LISENS::State.Lux - 1;                   // threshold just above the current level
-            if (avg >= (LIGHT_SENS_LUX[thresholdIdx] + fix)) nowLux = rawTarget; // only commit once past the threshold plus margin
+            if (avg >= (LIGHT_SENS_LUX[thresholdIdx] + LIGHT_SENS_RISE[thresholdIdx])) nowLux = rawTarget; // only commit once past the threshold plus its margin
         } else if (rawTarget < LISENS::State.Lux) {                    // raw bracket suggests dimming
             int dropIdx = rawTarget - 1;                                 // threshold just below the current level
-            int multiplier = rawTarget;                                 // wider margin for a bigger drop
-            int dropLimit = LIGHT_SENS_LUX[dropIdx] - (fix * multiplier); // the actual drop threshold, margin-scaled
+            int dropLimit = LIGHT_SENS_LUX[dropIdx] - LIGHT_SENS_DROP[dropIdx]; // the actual drop threshold, margin below the bracket
             if (avg <= dropLimit) nowLux = rawTarget;                   // only commit once past the drop threshold
         }
 
@@ -193,8 +191,8 @@ void ResetTime() {                                                   // resets s
  */
 void Debug() {                                                        // prints this module's settings and live state
     APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "==== LUX  config ===="); // section header
-    APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "Pin [%d] check every [%d] ms samples [%d] lux fix [%d]", // report pin, check every, samples, lux fix
-        LIGHT_SENSOR_PIN, LIGHT_SENSOR_CHECK_TIME, LIGHT_SENSOR_SAMPLES, LIGHT_SENSOR_LUX_FIX);
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "Pin [%d] check every [%d] ms samples [%d]", // report pin, check every, samples
+        LIGHT_SENSOR_PIN, LIGHT_SENSOR_CHECK_TIME, LIGHT_SENSOR_SAMPLES);
 
     APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "==== LUX  state ===="); // section header
     APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "Level [%d] average [%d] raw ADC [%d]", // report level, average, raw ADC
@@ -205,7 +203,8 @@ void Debug() {                                                        // prints 
 
     APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "==== LUX  thresholds ===="); // section header
     for (int i = 0; i < 3; i++) {                                     // the three thresholds between the four levels
-        APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "  Level [%d] below [%d]", i + 1, LIGHT_SENS_LUX[i]); // report level, below
+        APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "  Level [%d] up at [%d] down at [%d]", i + 2, // report level, up at, down at
+            LIGHT_SENS_LUX[i] + LIGHT_SENS_RISE[i], LIGHT_SENS_LUX[i] - LIGHT_SENS_DROP[i]);
     }
     for (int i = 0; i < 4; i++) {                                     // the brightness added at each level
         APP::termMsgLog(APP_LOG_INF, APP_SRC_LUX, "LISENS", __func__, "  Level [%d] offset [+%d]", i + 1, LUX_BRIGHTNESS_OFFSET[i]); // report level, offset

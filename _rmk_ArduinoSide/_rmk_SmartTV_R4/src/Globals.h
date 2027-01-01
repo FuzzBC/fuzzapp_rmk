@@ -94,7 +94,6 @@ extern const uint8_t LED_FPS_TABLE[LED_FPS_OPTIONS_TOTAL] PROGMEM;    // per-tic
 #define LIGHT_SENSOR_PIN          A1                                  // analog pin the light sensor is wired to
 #define LIGHT_SENSOR_CHECK_TIME   2000                                 // total sampling window duration, ms
 #define LIGHT_SENSOR_SAMPLES      200                                  // number of ADC samples averaged per window
-#define LIGHT_SENSOR_LUX_FIX        5                                  // hysteresis margin applied to threshold crossings
 // getLuxBrightness()'s per-lux-level brightness offset (see
 // LUX_BRIGHTNESS_OFFSET[] below) - used to be a single app-adjustable
 // ceiling (EE_OTHER_BRIGHTNESS_AUTO, id 13, "BRIGHTNESS LUX INCREASE") fed
@@ -535,6 +534,8 @@ extern Adafruit_NeoPixel stripHB;                                       // dedic
 namespace LISENS { extern LISENSx State; }                             // light sensor subsystem's single state instance
 namespace HB { extern HBx State; }                                     // HeartBeat effect engine's single scratch-state instance
 extern const unsigned int LIGHT_SENS_LUX[3];                           // ADC threshold table separating the 4 lux brackets
+extern const uint8_t LIGHT_SENS_RISE[3];                               // per-threshold hysteresis margin for a brighter level
+extern const uint8_t LIGHT_SENS_DROP[3];                               // per-threshold hysteresis margin for a darker level
 // Index 0 = Lux level 1 (darkest, offset 0 - dial value passes through
 // untouched), ... index 3 = Lux level 4 (brightest). The old default (150,
 // fed through a straight map() from Lux level 1) saturated almost any dial
