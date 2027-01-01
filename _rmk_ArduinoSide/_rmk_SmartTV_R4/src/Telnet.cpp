@@ -12,7 +12,7 @@
  * Date:        2026-08-27
  */
 #include "Telnet.h"                                                  // this file's own declarations
-#include "Globals.h"                                                 // TELNET_Srv, TELNET_Cli, TELNET::State
+#include "Globals.h"                                                 // TELNET_PORT, TELNET::State
 // APP::sendWelcomeBanner()/termMsgLog() for the client-accept banner/trace
 // below. This client-accept branch is UNRELIABLE on this board, not
 // simply "never fires" as an earlier version of this comment claimed:
@@ -31,20 +31,28 @@
 
 namespace TELNET {                                                   // SmartTV's own remote Telnet console namespace
 
+// The two sockets take about 2 KB of memory for their receive buffers, and
+// the console is almost never used. So they are made when it is switched on
+// for the first time, and kept from then on.
+static WiFiServer *g_srv = nullptr;                                   // server socket, listening on TELNET_PORT
+static WiFiClient *g_cli = nullptr;                                   // the single connected client, if any; made together with g_srv
+
 static uint32_t s_lastPingMs = 0;                                    // timestamp of the last liveness ping sent
 static uint32_t s_lastPongMs = 0;                                    // timestamp of the last liveness pong received
 static bool s_wasClientUp = false;                                   // last-seen client-connected state, for edge detection
 
 /**
- * Starts the WiFiServer listening on TELNET_PORT. Mirroring stays off
- * (TELNETx::Enabled defaults false, never persisted) until SetEnabled(true)
- * is called - see AppLink.cpp's SET_TELNET_ENABLE handler. Call once in
- * setup(), after WiFi connects.
+ * Makes the sockets and starts listening on TELNET_PORT, if that has not
+ * been done yet.
  *
  * @returns void — starts the Telnet server as a side effect.
  */
-void Setup() {                                                        // starts the WiFiServer listening on TELNET_PORT
-    TELNET_Srv.begin();                                                // start listening (mirroring itself stays disabled until armed)
+static void openSockets() {                                           // makes the sockets, once
+    if (!g_srv) {                                                     // first use since the start
+        g_cli = new WiFiClient();                                     // no client yet
+        g_srv = new WiFiServer(TELNET_PORT);                          // the listening side
+    }
+    g_srv->begin();                                                   // start listening, does nothing if it already does
 }
 
 /**
@@ -67,11 +75,11 @@ static void livenessTick() {                                         // services
     uint32_t now = millis();                                            // current timestamp
     if ((uint32_t)(now - s_lastPingMs) >= LIVENESS_PING_MS) {           // due for another ping
         DLOGV_TELNET("liveness ping sent");                             // verbose log of the ping
-        TELNET_Cli.write((uint8_t)LIVENESS_PING_BYTE);                  // send the ping byte
+        g_cli->write((uint8_t)LIVENESS_PING_BYTE);                     // send the ping byte
         s_lastPingMs = now;                                              // record this ping's timestamp
     }
-    while (TELNET_Cli.available() > 0) {                                // drain every waiting byte
-        if (TELNET_Cli.read() == LIVENESS_PONG_BYTE) {                  // a pong arrived
+    while (g_cli->available() > 0) {                                   // drain every waiting byte
+        if (g_cli->read() == LIVENESS_PONG_BYTE) {                     // a pong arrived
             DLOGV_TELNET("liveness pong received");                     // verbose log of the pong
             s_lastPongMs = now;                                          // refresh the liveness timestamp
         }
@@ -87,18 +95,18 @@ static void livenessTick() {                                         // services
  */
 void Loop() {                                                         // accepts/evicts the single Telnet client, services liveness
     if (!TELNET::State.Enabled) {                                      // mirroring is currently disabled
-        if (TELNET_Cli.connected()) TELNET_Cli.stop();                 // drop any lingering client
+        if (g_cli && g_cli->connected()) g_cli->stop();                // drop any lingering client
         return;                                                         // nothing more to do while disabled
     }
 
     // WiFiS3's WiFiServer has no hasClient() (unlike ESP8266/ESP32) -
     // available() itself is both the "is one waiting" check and the accept
     // step; it returns an unconnected WiFiClient when nothing's pending.
-    WiFiClient incoming = TELNET_Srv.available();                      // check for (and accept) a pending client
+    WiFiClient incoming = g_srv->available();                          // check for (and accept) a pending client
     if (incoming) {                                                     // a new client is waiting
-        if (TELNET_Cli.connected()) TELNET_Cli.stop();                 // evict whatever was connected before - single slot
-        TELNET_Cli = incoming;                                          // adopt the new client
-        APP::termMsgLog(APP_LOG_WRN, APP_SRC_SYS, "APP", "Telnet::Loop", "client accepted, connected=[%d]", (int)TELNET_Cli.connected()); // log the accept (see class doc on its unreliability)
+        if (g_cli->connected()) g_cli->stop();                         // evict whatever was connected before - single slot
+        *g_cli = incoming;                                              // adopt the new client
+        APP::termMsgLog(APP_LOG_WRN, APP_SRC_SYS, "APP", "Telnet::Loop", "client accepted, connected=[%d]", (int)g_cli->connected()); // log the accept (see class doc on its unreliability)
         APP::sendWelcomeBanner("TELNET");                               // send the welcome banner to the new client
     }
 
@@ -114,7 +122,8 @@ void Loop() {                                                         // accepts
 void SetEnabled(bool on) {                                           // enables/disables Telnet mirroring
     DLOG_TELNET("enabled [%d] -> [%d]", (int)TELNET::State.Enabled, (int)on); // log the state transition
     TELNET::State.Enabled = on;                                        // commit the new state
-    if (!on && TELNET_Cli.connected()) TELNET_Cli.stop();              // drop the client immediately if disabling
+    if (on) openSockets();                                             // ready for a client
+    else if (g_cli && g_cli->connected()) g_cli->stop();               // drop the client immediately if disabling
 }
 
 /**
@@ -132,7 +141,7 @@ bool IsEnabled() {                                                    // reports
  * @returns true if enabled and the socket reports a connected client.
  */
 bool IsClientConnected() {                                            // reports whether a client is currently connected
-    return TELNET::State.Enabled && TELNET_Cli && TELNET_Cli.connected(); // enabled AND a real, connected client socket
+    return TELNET::State.Enabled && g_cli && *g_cli && g_cli->connected(); // enabled AND a real, connected client socket
 }
 
 /**
@@ -178,7 +187,7 @@ void Mirror(const char *line) {                                      // mirrors 
     // termMsgLog() -> Mirror() again the instant DBG_TELNET(_V) is on and
     // SET_TELNET_VERBOSITY is raised to match - infinite recursion.
     if (!IsClientResponsive()) return;                                 // no-op while disabled/unconnected/unresponsive
-    TELNET_Cli.print(line);                                            // write the line to the client socket
+    g_cli->print(line);                                              // write the line to the client socket
 }
 
 /**

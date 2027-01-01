@@ -57,8 +57,6 @@ const char* const DIF_STRIP_STATUS_NAMES[11] PROGMEM = {              // diffuse
 };
 
 namespace TELNET { TELNETx State; }                                  // SmartTV's own Telnet console state instance
-WiFiServer TELNET_Srv(TELNET_PORT);                                   // Telnet server socket, listening on TELNET_PORT
-WiFiClient TELNET_Cli;                                                // the single connected Telnet client, if any
 
 /* fps:                             15   25   30   60   90   120  150  200  240 */
 const uint8_t LED_FPS_TABLE[LED_FPS_OPTIONS_TOTAL] PROGMEM = { 67,  40,  33,  17,  11,  8,   7,   5,   4  }; // per-tick delay (ms) for each selectable FPS option

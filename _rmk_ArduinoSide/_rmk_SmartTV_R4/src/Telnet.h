@@ -33,9 +33,8 @@
 
 namespace TELNET {                                                      // SmartTV Telnet console subsystem namespace
 
-void Setup();     // starts the WiFiServer listening, does NOT enable mirroring
 void Loop();      // accepts/evicts clients, call every loop() iteration
-void SetEnabled(bool on);                                                // enables/disables the console (SET_TELNET_ENABLE opcode)
+void SetEnabled(bool on);                                                // enables/disables the console (SET_TELNET_ENABLE opcode); the first time it also starts the server
 bool IsEnabled();                                                        // returns whether the console is currently enabled
 bool IsClientConnected();    // true only while enabled AND the socket reports a live client (WiFiClient::connected() - can lag on a dead peer, see this file's Loop() comment)
 bool IsClientResponsive();   // IsClientConnected() AND a liveness pong within LIVENESS_TIMEOUT_MS - the trustworthy one, used by AppLink.cpp's T_DebugFlagsWatchdog and Mirror()

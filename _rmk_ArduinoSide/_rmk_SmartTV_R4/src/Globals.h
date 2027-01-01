@@ -558,8 +558,6 @@ extern WiFiUDP DIF_UDP;                                                  // UDP 
 extern IPAddress DIF_TARGET_IP;                                         // fixed diffuser IP address
 namespace APP { extern ARDx Ard; }                                      // app-link liveness tracking
 namespace TELNET { extern TELNETx State; }                             // SmartTV's own Telnet console state instance
-extern WiFiServer TELNET_Srv;                                           // Telnet server socket
-extern WiFiClient TELNET_Cli;                                           // the single connected Telnet client, if any
 namespace NET { extern NETx Wifi; }                                     // NET subsystem's WiFi-connect-timestamp state
 namespace NET { extern DATEx Date; }                                    // NET subsystem's current-date/time state
 extern WiFiUDP RTC_UDP;                                                  // UDP socket used by the NTP client
