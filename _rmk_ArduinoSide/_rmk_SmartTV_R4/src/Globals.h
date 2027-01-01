@@ -209,6 +209,7 @@ extern const uint8_t LED_FPS_TABLE[LED_FPS_OPTIONS_TOTAL] PROGMEM;    // per-tic
 #define DIF_MODE_OUT_OF_WATER       5                                  // synthetic mode value reported when the diffuser is out of water
 #define DIF_MODE_NO_RESPONSE        6                                  // synthetic mode value reported when the diffuser stops responding
 #define DIF_STATUS_CHECK_S          5                                  // periodic diffuser status-poll interval, seconds
+#define DIF_MISSED_MAX              4                                  // unanswered polls in a row before the diffuser counts as offline
 #define DIF_IDLE_CHECK_S           10                                  // idle-pulse state-machine tick interval, seconds
 #define DIF_LOG_INDEX_MAX          15                                  // number of entries kept in the diffuser trigger log
 #define DIF_PENDING_ACK_MAX         4                                  // max in-flight relayed commands awaiting an ACK

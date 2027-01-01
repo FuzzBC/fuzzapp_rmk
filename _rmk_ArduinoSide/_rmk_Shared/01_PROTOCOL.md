@@ -433,7 +433,7 @@ The states are looked at once per second. A banner is sent once, as soon as a st
 |---|---|---|
 | Diffuser out of water | Diffuser status mode 5 | any other mode, silence does not count |
 | Diffuser water low | estimate falls to 15, 10, 5, 3 or 1 %, one banner each | refilled |
-| Diffuser offline | one status poll stays unanswered while the board has WiFi | it answers |
+| Diffuser offline | 4 status polls in a row (about 20 s) stay unanswered while the board has WiFi | it answers |
 | Humidity | below 35 % or above 70 % | 37 % / 68 % |
 | Room temperature | below 18 °C or above 25 °C | 18.5 °C / 24.5 °C |
 | Power supply, voltage | below 11 V or above 12.5 V | 11.2 V / 12.3 V |
