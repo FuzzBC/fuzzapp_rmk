@@ -342,16 +342,17 @@ static void tell(Watch &w, const char *title, const char *low, const char *high,
 }
 
 /**
- * Stores the banner for the room's light level, drawn as three dots.
+ * Stores the banner for the room's light level, drawn as three dots in
+ * the title.
  *
- * @param title Title.
- * @param level Level, 1 (dark) to 4.
+ * @param message Text under the dots.
+ * @param level   Level, 1 (dark) to 4.
  * @returns False when there was no room.
  */
-static bool tellLux(const char *title, uint8_t level) {               // stores the light level banner
-    char text[20] = "Lux :";                                          // the three dots follow
-    for (uint8_t i = 1; i < 4; i++) strcat(text, i < level ? " \xE2\x97\x8F" : " \xE2\x97\x8B"); // a full or an empty dot; level 1 has no full one
-    return tvNotify(title, text, AMBI_SHOW_S);                        // say so
+static bool tellLux(const char *message, uint8_t level) {             // stores the light level banner
+    char title[16] = "LUX";                                           // the three dots follow
+    for (uint8_t i = 1; i < 4; i++) strcat(title, i < level ? " \xE2\x97\x8F" : " \xE2\x97\x8B"); // a full or an empty dot; level 1 has no full one
+    return tvNotify(title, message, AMBI_SHOW_S);                     // say so
 }
 
 /**

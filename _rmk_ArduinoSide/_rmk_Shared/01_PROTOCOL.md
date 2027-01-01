@@ -449,7 +449,7 @@ These banners do not report a problem:
   if the TV stays off for 10 minutes.
 - **Ambilight is on / off** (5 s on the screen): the stream has been running, or has been gone, for 3 s. The board itself
   calls it gone after 5 s without a frame. Nothing is shown when it ends because the TV was turned off.
-- **Room Light**, `Lux : ● ● ○` (5 s on the screen): the level in `TELEM_LUX` has changed and stayed for 60 s. Level 1 is
+- **Room light**, title `LUX ● ● ○`, message `Room Light` (5 s on the screen): the level in `TELEM_LUX` has changed and stayed for 60 s. Level 1 is
   `○ ○ ○`, level 4 is `● ● ●`. Not for the first level after a start, and not for changes while the TV is off.
 
 The water level is an estimate, not a measurement: `100 - usage_min * 100 / avg_min` from `TELEM_DIFFUSER_STATUS`, the
@@ -462,7 +462,7 @@ problem that is still there after a restart of the board is announced again.
 
 ### Testing a banner
 
-`SET_TEST_NOTIFY` (LEDsTools, SmartTV, "TV banners") stores one of the banners above, with "(test)" in the title. It then
+`SET_TEST_NOTIFY` (LEDsTools, SmartTV, "TV banners") stores one of the banners above, with "(test)" in the title (Room light: in the message). It then
 takes the normal way to the TV: queue, app start, retry. The watched states do not change and the TV sense pin is not
 checked, so a test with the TV off reports the real error.
 
