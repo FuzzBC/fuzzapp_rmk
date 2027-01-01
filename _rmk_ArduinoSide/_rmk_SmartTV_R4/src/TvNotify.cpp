@@ -35,6 +35,7 @@ static const uint32_t MODEM_WAIT_MS    = 300;                        // longest 
 static const uint32_t REPLY_MS         = 2000;                       // longest wait for the HTTP answer
 static const uint32_t POLL_MS          = 100;                        // pause between two looks for the answer
 static const uint32_t APP_START_MS     = 4000;                       // time the TV app needs to start
+static const uint32_t AGAIN_MS         = 3000;                        // pause before the next try while the TV is still starting
 static const uint32_t KEEP_MS          = 60000;                      // a banner that could not start by then is dropped
 
 /* --- limits of the watched states, in tenths or in mV / mA --- */
@@ -47,7 +48,7 @@ static const uint32_t PERFUME_EARLY_MS = 15000;                      // an end t
 static const uint32_t PERFUME_KEEP_MS  = 600000;                     // "perfume finished" is old news after 10 minutes
 static const uint16_t SHOW_S           = 10;                         // how long these banners stay on the screen
 static const uint16_t AMBI_SHOW_S      = 5;                           // ambilight and light level only tell something, so they leave sooner
-static const uint8_t  TV_READY_COUNT   = 20;                         // seconds the TV must be on, its network needs a moment
+static const uint8_t  TV_READY_COUNT   = 12;                         // seconds the TV must be on, its network needs a moment
 
 /* --- texts used by the real banner and by its test --- */
 static const char EMPTY_TEXT[]   = "Out of water. Please refill it."; // the diffuser is empty
@@ -206,6 +207,22 @@ static void finish(uint32_t now, bool shown, const char *why, int code) { // end
 }
 
 /**
+ * Nobody answered. While the TV is on, the banner is tried again for up to
+ * KEEP_MS, because its network may still be starting. Otherwise it ends.
+ *
+ * @param now Current TimeNow snapshot.
+ * @param why Short reason for the log.
+ * @returns void.
+ */
+static void noConnection(uint32_t now, const char *why) {             // nobody answered
+    if (g_tvOn < TV_READY_COUNT || (int32_t)(now - g_added[0]) > (int32_t)KEEP_MS) { finish(now, false, why, 0); return; }// the TV is off, or it took too long
+    g_retried = false;                                                // the app may be started again
+    g_from = now;                                                     // the pause starts now
+    g_pause = AGAIN_MS;                                               // not at once
+    g_step = IDLE;                                                    // then from the beginning
+}
+
+/**
  * Tries to hand the first waiting banner to the TV app.
  *
  * @param now Current TimeNow snapshot.
@@ -213,7 +230,7 @@ static void finish(uint32_t now, bool shown, const char *why, int code) { // end
  */
 static void send(uint32_t now) {                                      // hands the banner to the TV app
     if (!open(NOTIFY_PORT)) {                                         // the app does not answer
-        if (g_retried) finish(now, false, "app does not answer", 0);  // this was the second try
+        if (g_retried) noConnection(now, "app does not answer"); // this was the second try
         else g_step = START;                                          // start the app in the next pass
         return;                                                       // nothing sent
     }
@@ -254,7 +271,7 @@ static void sendStep(uint32_t now) {                                  // does th
 
         case START:                                                   // the app is not running
             g_retried = true;                                         // only once per banner
-            if (!open(START_PORT)) { finish(now, false, "TV does not answer", 0); return; } // the TV is off
+            if (!open(START_PORT)) { noConnection(now, "TV does not answer"); return; } // the TV is off
             if (!post(START_PORT, START_PATH, "")) { g_client.stop(); finish(now, false, "app start failed", 0); return; } // the connection broke
             g_from = g_polled = now;                                  // the answer has REPLY_MS from now on
             g_step = START_REPLY;                                     // wait for it

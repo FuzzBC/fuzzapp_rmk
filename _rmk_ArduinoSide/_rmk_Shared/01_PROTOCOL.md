@@ -421,7 +421,8 @@ Separate from the binary protocol, except for the test command `SET_TEST_NOTIFY`
 
 - `tvNotify(title, message, seconds)` stores the banner and returns at once. Two can wait; it returns false when there
   is no room. Quotes, backslashes and line breaks are escaped; long texts are cut (the whole JSON text is at most 207 bytes).
-- No connection on 8099: the board starts the app, waits 4 s and tries once more. A banner that was sent but not
+- No connection on 8099: the board starts the app, waits 4 s and tries once more. If nobody answers although the TV is on,
+  it starts over every 3 s for up to a minute. A banner that was sent but not
   answered with 200 within 2 s is not repeated, because it may already be on the screen.
 - One connection attempt can hold the loop for about 0.3 s when nobody answers, at most one attempt per pass. Banners
   wait while a TV on/off effect runs, and are dropped if they cannot be started within about a minute.
@@ -443,7 +444,7 @@ Out of water has none: the Diffuser leaves mode 5 for every new attempt, even wi
 
 These banners do not report a problem:
 
-- **Welcome**: room temperature and humidity, about 20 s after the TV was turned on (not after a board restart).
+- **Welcome**: room temperature and humidity, about 12 s after the TV was turned on (not after a board restart).
 - **Perfume mode has finished**: `parfum_min` in `TELEM_DIFFUSER_STATUS` dropped to 0 at the planned time (15 s
   tolerance). An earlier end counts as cancelled and an end by empty tank as out of water; neither is announced. Dropped
   if the TV stays off for 10 minutes.
@@ -456,7 +457,7 @@ The water level is an estimate, not a measurement: `100 - usage_min * 100 / avg_
 same number the app shows. There is none before the first complete filling. If several levels were passed while the TV
 was off, only the present one is announced.
 
-These banners are held back until the TV sense pin has shown "on" for about 20 s, and are sent then if the problem is
+These banners are held back until the TV sense pin has shown "on" for about 12 s, and are sent then if the problem is
 still there. Without an INA219, and during `SET_POWER_TEST`, the supply is not judged. The states live in RAM, so a
 problem that is still there after a restart of the board is announced again.
 
