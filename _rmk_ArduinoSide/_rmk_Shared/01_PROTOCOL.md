@@ -205,8 +205,8 @@ show in these values.
 
 | Level | Up to it at | Back down to it at |
 |---|---|---|
-| 1 | - | 38 or less |
-| 2 | 40 or more | 65 or less |
+| 1 | - | 36 or less |
+| 2 | 42 or more | 65 or less |
 | 3 | 80 or more | 110 or less |
 | 4 | 130 or more | - |
 
