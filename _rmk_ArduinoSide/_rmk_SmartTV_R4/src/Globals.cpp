@@ -24,9 +24,9 @@ Adafruit_NeoPixel stripFront(LED_START_I_UCOM + LED_UCOM_NUM, LED_PIN_FRONT, NEO
 Adafruit_NeoPixel stripBack(LED_BED_NUM + LED_LAMP_NUM, LED_PIN_BACK, NEO_BRG + NEO_KHZ800); // back strip: BED + LAMP zones
 Adafruit_NeoPixel stripHB(LED_HB_NUM, LED_PIN_HB, NEO_GRB + NEO_KHZ800); // dedicated HeartBeat strip, 178 physical pixels
 
-const unsigned int LIGHT_SENS_LUX[3] = {40, 75, 125};                 // ADC threshold table separating the 4 lux brackets
-const uint8_t LIGHT_SENS_RISE[3] = {0, 5, 5};                         // margin above each threshold before the level rises: up at 40 / 80 / 130
-const uint8_t LIGHT_SENS_DROP[3] = {2, 10, 15};                       // margin below each threshold before the level drops: down at 38 / 65 / 110
+const unsigned int LIGHT_SENS_LUX[3] = {42, 75, 125};                 // ADC threshold table separating the 4 lux brackets
+const uint8_t LIGHT_SENS_RISE[3] = {0, 5, 5};                         // margin above each threshold before the level rises: up at 42 / 80 / 130
+const uint8_t LIGHT_SENS_DROP[3] = {6, 10, 15};                       // margin below each threshold before the level drops: down at 36 / 65 / 110
 const uint8_t LUX_BRIGHTNESS_OFFSET[4] = {0, 25, 50, 85};             // per-lux-level brightness offset, index 0 = darkest
 namespace LISENS { LISENSx State; }                                   // light sensor subsystem's single state instance
 
