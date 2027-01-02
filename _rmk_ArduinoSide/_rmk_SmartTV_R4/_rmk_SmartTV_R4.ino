@@ -93,8 +93,6 @@ void setup() {                                                        // runs on
     LED::LoadLimits();      // maximum-brightness settings that were never set get their default
     EE::SelfTest();         // verify last boot's EEPROM pattern actually survived
 
-    TELNET::Setup();        // listens on port 23, mirroring stays OFF until SET_TELNET_ENABLE
-
     pinMode(MOTION_PIN_COM, INPUT);                                   // COM motion sensor, drives its line itself, HIGH = motion
     pinMode(MOTION_PIN_BED, INPUT_PULLUP);                            // BED motion sensor, pull-up keeps the line defined, LOW = motion
 
@@ -175,7 +173,7 @@ void loop() {                                                         // runs fo
             // NET::Check, dual-colour/ambient-mode commands - see 01_
             // PROTOCOL.md's port notes). Telnet didn't exist as a runtime
             // toggle in the original, so it never had a precedent here, but
-            // TELNET_Srv.available() being polled unconditionally every
+            // the server's available() being polled unconditionally every
             // single iteration - on a WiFiS3 API already documented
             // elsewhere (Telnet.cpp) as unreliable/slow on this board - is
             // exactly the kind of per-tick cost that rule exists to avoid.

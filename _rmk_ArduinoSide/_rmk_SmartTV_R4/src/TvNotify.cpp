@@ -35,6 +35,7 @@ static const uint32_t MODEM_WAIT_MS    = 300;                        // longest 
 static const uint32_t REPLY_MS         = 2000;                       // longest wait for the HTTP answer
 static const uint32_t POLL_MS          = 100;                        // pause between two looks for the answer
 static const uint32_t APP_START_MS     = 4000;                       // time the TV app needs to start
+static const uint32_t AGAIN_MS         = 3000;                        // pause before the next try while the TV is still starting
 static const uint32_t KEEP_MS          = 60000;                      // a banner that could not start by then is dropped
 
 /* --- limits of the watched states, in tenths or in mV / mA --- */
@@ -42,14 +43,12 @@ static const int32_t  HUM_LOW   = 350,   HUM_HIGH  = 700,   HUM_BACK  = 20;  // 
 static const int32_t  TEMP_LOW  = 180,   TEMP_HIGH = 250,   TEMP_BACK = 5;   // 18 C and 25 C, normal again 0.5 C inside
 static const int32_t  VOLT_LOW  = 11000, VOLT_HIGH = 12500, VOLT_BACK = 200; // 11 V and 12.5 V, normal again 0.2 V inside
 static const int32_t  AMP_LOW   = -32000, AMP_HIGH = 3000,  AMP_BACK  = 200; // 3 A, no lower limit, normal again 0.2 A inside
-static const uint32_t CLIMATE_HOLD_MS  = 60000;                      // climate must stay outside this long
-static const uint32_t OFFLINE_HOLD_MS  = 30000;                      // diffuser must be silent this long
-static const uint32_t POWER_HOLD_MS    = 3000;                       // supply must stay outside this long
 static const uint8_t  WATER_LEVELS[]   = { 15, 10, 5, 3, 1 };         // estimated water left, percent; one banner at each of them
 static const uint32_t PERFUME_EARLY_MS = 15000;                      // an end this close to the planned time counts as finished, not as cancelled
 static const uint32_t PERFUME_KEEP_MS  = 600000;                     // "perfume finished" is old news after 10 minutes
 static const uint16_t SHOW_S           = 10;                         // how long these banners stay on the screen
-static const uint8_t  TV_READY_COUNT   = 20;                         // seconds the TV must be on, its network needs a moment
+static const uint16_t AMBI_SHOW_S      = 5;                           // ambilight and light level only tell something, so they leave sooner
+static const uint8_t  TV_READY_COUNT   = 12;                         // seconds the TV must be on, its network needs a moment
 
 /* --- texts used by the real banner and by its test --- */
 static const char EMPTY_TEXT[]   = "Out of water. Please refill it."; // the diffuser is empty
@@ -57,6 +56,8 @@ static const char OFFLINE_TEXT[] = "Offline. It does not answer over WiFi."; // 
 static const char ONLINE_TEXT[]  = "Back online.";                    // it answers again
 static const char WATER_TEXT[]   = "Water is low: about %ld %% left."; // one of WATER_LEVELS was reached
 static const char PERFUME_TEXT[] = "Perfume mode has finished.";      // the timed run is over
+static const char AMBI_ON_TEXT[]  = "Ambilight is on.";               // the stream is running
+static const char AMBI_OFF_TEXT[] = "Ambilight is off.";              // the stream has ended
 
 /* --- waiting banners --- */
 static const uint8_t  SLOTS      = 2;                                // banners that can wait
@@ -79,12 +80,10 @@ static uint32_t g_pause   = 0;                                       // pause af
 
 /* --- watching --- */
 typedef struct Watch {                                               // memory of one watched state
-    int8_t   zone;                                                   // accepted state: 0 = normal, -1 = too low, 1 = too high or fault
-    int8_t   next;                                                   // state seen now, accepted after its hold time
+    int8_t   zone;                                                   // present state: 0 = normal, -1 = too low, 1 = too high or fault
     bool     due;                                                    // the banner for this state is still to be stored
-    uint32_t since;                                                  // when "next" was seen first
 } Watch;                                                             // type of one watched state
-static Watch   g_water, g_offline, g_hum, g_temp, g_volt, g_amp;     // one per event, all start as normal
+static Watch   g_water, g_offline, g_hum, g_temp, g_volt, g_amp, g_ambi, g_lux; // one per event, all start as normal
 static uint8_t g_levels = 0;                                         // how many of WATER_LEVELS were announced since the last refill
 static bool     g_welcome = false;                                   // the TV was seen off, greet when it is on again
 static uint16_t g_perfume = 0;                                       // last remaining perfume minutes, 0 = not running
@@ -208,6 +207,22 @@ static void finish(uint32_t now, bool shown, const char *why, int code) { // end
 }
 
 /**
+ * Nobody answered. While the TV is on, the banner is tried again for up to
+ * KEEP_MS, because its network may still be starting. Otherwise it ends.
+ *
+ * @param now Current TimeNow snapshot.
+ * @param why Short reason for the log.
+ * @returns void.
+ */
+static void noConnection(uint32_t now, const char *why) {             // nobody answered
+    if (g_tvOn < TV_READY_COUNT || (int32_t)(now - g_added[0]) > (int32_t)KEEP_MS) { finish(now, false, why, 0); return; }// the TV is off, or it took too long
+    g_retried = false;                                                // the app may be started again
+    g_from = now;                                                     // the pause starts now
+    g_pause = AGAIN_MS;                                               // not at once
+    g_step = IDLE;                                                    // then from the beginning
+}
+
+/**
  * Tries to hand the first waiting banner to the TV app.
  *
  * @param now Current TimeNow snapshot.
@@ -215,7 +230,7 @@ static void finish(uint32_t now, bool shown, const char *why, int code) { // end
  */
 static void send(uint32_t now) {                                      // hands the banner to the TV app
     if (!open(NOTIFY_PORT)) {                                         // the app does not answer
-        if (g_retried) finish(now, false, "app does not answer", 0);  // this was the second try
+        if (g_retried) noConnection(now, "app does not answer"); // this was the second try
         else g_step = START;                                          // start the app in the next pass
         return;                                                       // nothing sent
     }
@@ -256,7 +271,7 @@ static void sendStep(uint32_t now) {                                  // does th
 
         case START:                                                   // the app is not running
             g_retried = true;                                         // only once per banner
-            if (!open(START_PORT)) { finish(now, false, "TV does not answer", 0); return; } // the TV is off
+            if (!open(START_PORT)) { noConnection(now, "TV does not answer"); return; } // the TV is off
             if (!post(START_PORT, START_PATH, "")) { g_client.stop(); finish(now, false, "app start failed", 0); return; } // the connection broke
             g_from = g_polled = now;                                  // the answer has REPLY_MS from now on
             g_step = START_REPLY;                                     // wait for it
@@ -296,21 +311,18 @@ static int8_t zoneOf(int32_t v, int32_t low, int32_t high, int32_t back, int8_t 
 }
 
 /**
- * Accepts a new state after its hold time. A return to normal is worth a
- * banner only if the problem was shown before.
+ * Notices a new state at once. A return to normal is worth a banner only
+ * if the problem was shown before.
  *
  * @param w    The watched state.
  * @param seen State seen now.
- * @param hold Time it must last, ms.
- * @param now  Current TimeNow snapshot.
- * @returns True while a banner for the accepted state is still to be sent;
- *          zone 0 then means "back to normal".
+ * @returns True while a banner for the state is still to be sent; zone 0
+ *          then means "back to normal".
  */
-static bool changed(Watch &w, int8_t seen, uint32_t hold, uint32_t now) { // accepts a new state after its hold time
-    if (seen != w.next) { w.next = seen; w.since = now; }             // something new, start its time
-    if (w.next != w.zone && (uint32_t)(now - w.since) >= hold) {      // it lasted long enough
-        w.due  = (w.next != 0) || !w.due;                             // a problem always, normal only if the problem was shown
-        w.zone = w.next;                                              // accept it
+static bool changed(Watch &w, int8_t seen) {                          // notices a new state
+    if (seen != w.zone) {                                             // something new
+        w.due  = (seen != 0) || !w.due;                               // a problem always, normal only if the problem was shown
+        w.zone = seen;                                                // remember it
     }
     return w.due && g_tvOn >= TV_READY_COUNT;                         // hold the banner back while the TV is off
 }
@@ -334,6 +346,20 @@ static void tell(Watch &w, const char *title, const char *low, const char *high,
     if (w.zone == 0) snprintf(text, sizeof(text), "OK again: %s%ld.%ld %s", v < 0 ? "-" : "", (long)(a / 10), (long)(a % 10), unit); // back to normal
     else snprintf(text, sizeof(text), "%s: %s%ld.%ld %s (limit %ld %s)", w.zone < 0 ? low : high, v < 0 ? "-" : "", (long)(a / 10), (long)(a % 10), unit, (long)((w.zone < 0 ? min : max) / 10), unit); // too low or too high
     w.due = !tvNotify(title, text, SHOW_S);                           // if there is no room, the next look tries again
+}
+
+/**
+ * Stores the banner for the room's light level, drawn as three dots in
+ * the title.
+ *
+ * @param message Text under the dots.
+ * @param level   Level, 1 (dark) to 4.
+ * @returns False when there was no room.
+ */
+static bool tellLux(const char *message, uint8_t level) {             // stores the light level banner
+    char title[16] = "LUX";                                           // the three dots follow
+    for (uint8_t i = 1; i < 4; i++) strcat(title, i < level ? " \xE2\x97\x8F" : " \xE2\x97\x8B"); // a full or an empty dot; level 1 has no full one
+    return tvNotify(title, message, AMBI_SHOW_S);                     // say so
 }
 
 /**
@@ -473,30 +499,40 @@ static void watch(uint32_t now) {                                     // looks a
     // Diffuser. While it is silent nobody knows its water, so that stays as it was.
     const bool silent = DIF::State.Mode == DIF_MODE_NO_RESPONSE;      // it does not answer
     const int8_t water = silent ? g_water.zone : (DIF::State.Mode == DIF_MODE_OUT_OF_WATER ? 1 : 0); // 1 = empty
-    if (changed(g_water, water, 0, now)) g_water.due = g_water.zone != 0 && !tvNotify("Diffuser", EMPTY_TEXT, SHOW_S); // the diffuser has already checked twice; no "OK again", it may only be trying once more
+    if (changed(g_water, water)) g_water.due = g_water.zone != 0 && !tvNotify("Diffuser", EMPTY_TEXT, SHOW_S); // the diffuser has already checked twice; no "OK again", it may only be trying once more
     const int8_t offline = NET::Connected_Cached() ? (silent ? 1 : 0) : g_offline.zone; // without our own WiFi we cannot tell
-    if (changed(g_offline, offline, OFFLINE_HOLD_MS, now)) g_offline.due = !tvNotify("Diffuser", g_offline.zone ? OFFLINE_TEXT : ONLINE_TEXT, SHOW_S); // silent, or back, for long enough
+    if (changed(g_offline, offline)) g_offline.due = !tvNotify("Diffuser", g_offline.zone ? OFFLINE_TEXT : ONLINE_TEXT, SHOW_S); // silent, or back
 
     waterLevel();                                                     // 15, 10, 5, 3 and 1 percent left
+
+    // Ambilight. When the stream ends because the TV went off, nobody needs to read that later.
+    if (changed(g_ambi, UDPRAW::State.Status ? 1 : 0)) g_ambi.due = !tvNotify("Ambilight", g_ambi.zone ? AMBI_ON_TEXT : AMBI_OFF_TEXT, AMBI_SHOW_S); // started or ended
+    if (g_ambi.zone == 0 && g_tvOn < TV_READY_COUNT) g_ambi.due = false; // the TV is off, forget the end
+
+    // Light level. The first one after a start is no change, and changes while the TV is off are not told later.
+    const bool first = g_lux.zone == 0;                               // no level accepted yet
+    const bool tellIt = changed(g_lux, (int8_t)LISENS::State.Lux); // a new one
+    if (first || g_tvOn < TV_READY_COUNT) g_lux.due = false;          // nothing to tell
+    else if (tellIt) g_lux.due = !tellLux("Room Light", (uint8_t)g_lux.zone); // show the new level
 
     // Climate. A missing sensor reads NaN and changes nothing.
     const float hum = BME::State.Humidity, temp = BME::State.Temperature; // last readings
     if (!isnan(hum)) {                                                // a real humidity
         const int32_t v = lroundf(hum * 10.0f);                       // in tenths, as it is shown
-        if (changed(g_hum, zoneOf(v, HUM_LOW, HUM_HIGH, HUM_BACK, g_hum.zone), CLIMATE_HOLD_MS, now)) // outside for long enough
+        if (changed(g_hum, zoneOf(v, HUM_LOW, HUM_HIGH, HUM_BACK, g_hum.zone))) // outside, or back inside
             tell(g_hum, "Humidity", "Air too dry", "Air too humid", v, HUM_LOW, HUM_HIGH, "%"); // say so
     }
     if (!isnan(temp)) {                                               // a real temperature
         const int32_t v = lroundf(temp * 10.0f);                      // in tenths, as it is shown
-        if (changed(g_temp, zoneOf(v, TEMP_LOW, TEMP_HIGH, TEMP_BACK, g_temp.zone), CLIMATE_HOLD_MS, now)) // outside for long enough
+        if (changed(g_temp, zoneOf(v, TEMP_LOW, TEMP_HIGH, TEMP_BACK, g_temp.zone))) // outside, or back inside
             tell(g_temp, "Room temperature", "Too cold", "Too warm", v, TEMP_LOW, TEMP_HIGH, "\xC2\xB0" "C"); // say so
     }
 
     // Supply. No sensor is not a problem, and the stability test loads it on purpose.
     if (INA::State.Status == INA::NO_SENSOR || PWRTEST::Active()) return; // nothing to judge
     const int32_t mv = INA::State.MilliVolts, ma = INA::State.MilliAmps; // last reading
-    if (changed(g_volt, zoneOf(mv, VOLT_LOW, VOLT_HIGH, VOLT_BACK, g_volt.zone), POWER_HOLD_MS, now)) tellVolt(g_volt, "Power supply", mv); // outside, or back, for long enough
-    if (changed(g_amp, zoneOf(ma, AMP_LOW, AMP_HIGH, AMP_BACK, g_amp.zone), POWER_HOLD_MS, now)) tellAmp(g_amp, "Power supply", ma); // outside, or back, for long enough
+    if (changed(g_volt, zoneOf(mv, VOLT_LOW, VOLT_HIGH, VOLT_BACK, g_volt.zone))) tellVolt(g_volt, "Power supply", mv); // outside, or back inside
+    if (changed(g_amp, zoneOf(ma, AMP_LOW, AMP_HIGH, AMP_BACK, g_amp.zone))) tellAmp(g_amp, "Power supply", ma); // outside, or back inside
 }
 
 /**
@@ -505,7 +541,7 @@ static void watch(uint32_t now) {                                     // looks a
  * states are not touched and the TV is not checked first, so a test with
  * the TV off shows the real error. Problem banners use example values.
  *
- * @param kind 1-17 = banner, 0 = how did the last test end.
+ * @param kind 1-23 = banner, 0 = how did the last test end.
  * @returns For a banner: OK stored, BLOCKED no room, REJECTED unknown kind.
  *          For 0: OK shown, REJECTED not shown, BLOCKED still on its way;
  *          the reason is sent as a log line first.
@@ -516,7 +552,7 @@ Proto::AckResult Test(uint8_t kind) {                                 // sends a
         APP::termMsgLog(g_testShown ? APP_LOG_INF : APP_LOG_WRN, APP_SRC_TEST, "TVNOTIFY", __func__, "banner %s: %s [%d]", g_testShown ? "shown" : "NOT shown", g_testWhy, g_testCode); // the reason in words
         return g_testShown ? Proto::AckResult::OK : Proto::AckResult::REJECTED; // and the result
     }
-    if (kind > 17) return Proto::AckResult::REJECTED;                 // unknown banner
+    if (kind > 23) return Proto::AckResult::REJECTED;                 // unknown banner
     if (g_count >= SLOTS) return Proto::AckResult::BLOCKED;           // two are already waiting
 
     static const char DIFFUSER[] = "Diffuser (test)", HUM[] = "Humidity (test)", TEMP[] = "Room temperature (test)", POWER[] = "Power supply (test)"; // titles
@@ -537,6 +573,9 @@ Proto::AckResult Test(uint8_t kind) {                                 // sends a
             tell(w, TEMP, "Too cold", "Too warm", w.zone < 0 ? TEMP_LOW - 5 : w.zone > 0 ? TEMP_HIGH + 5 : 215, TEMP_LOW, TEMP_HIGH, "\xC2\xB0" "C"); break; // 0.5 degrees outside, or 21.5
         case 13: case 14: case 15:                                    // voltage: low, high, normal again
             tellVolt(w, POWER, w.zone < 0 ? VOLT_LOW - 200 : w.zone > 0 ? VOLT_HIGH + 200 : 12000); break; // 0.2 V outside, or 12 V
+        case 18: tvNotify("Ambilight (test)", AMBI_ON_TEXT, AMBI_SHOW_S); break; // ambilight on
+        case 19: tvNotify("Ambilight (test)", AMBI_OFF_TEXT, AMBI_SHOW_S); break; // ambilight off
+        case 20: case 21: case 22: case 23: tellLux("Room Light (test)", kind - 19); break; // light level 1 to 4
         default:                                                      // 16, 17: current high, normal again
             tellAmp(w, POWER, AMP_HIGH + 200); break;                 // 0.2 A outside; "OK again" shows no value
     }

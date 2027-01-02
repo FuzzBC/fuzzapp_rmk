@@ -225,7 +225,7 @@ The values are `LIGHT_SENS_LUX`, `LIGHT_SENS_RISE` and `LIGHT_SENS_DROP` in `Glo
 | 0x46 | `SET_DEBUG_FLAGS` | → | module(1B, DebugConfig.h's Module enum 0=NET..14=TASK) + normal(1B) + verbose(1B) | FAST | interactive |
 | 0x47 | `DEBUG_FLAGS_QUERY` | → | — | none (reply is `TELEM_DEBUG_FLAGS`) | on demand (sync UI on open) |
 | 0x48 | `SET_TEST_FAULTS` | → | mask (2B, TELEM_FAULTS bit layout) | FAST | on demand (testing) |
-| 0x49 | `SET_TEST_NOTIFY` | → | kind (1B: 1-17 send that TV banner / 0 result of the last one) | FAST | on demand (testing), see section 10 |
+| 0x49 | `SET_TEST_NOTIFY` | → | kind (1B: 1-23 send that TV banner / 0 result of the last one) | FAST | on demand (testing), see section 10 |
 
 `SET_TEST_FAULTS` forces any combination of `TELEM_FAULTS` bits without
 reproducing each real condition - `mask=0` clears the override (back to
@@ -421,44 +421,49 @@ Separate from the binary protocol, except for the test command `SET_TEST_NOTIFY`
 
 - `tvNotify(title, message, seconds)` stores the banner and returns at once. Two can wait; it returns false when there
   is no room. Quotes, backslashes and line breaks are escaped; long texts are cut (the whole JSON text is at most 207 bytes).
-- No connection on 8099: the board starts the app, waits 4 s and tries once more. A banner that was sent but not
+- No connection on 8099: the board starts the app, waits 4 s and tries once more. If nobody answers although the TV is on,
+  it starts over every 3 s for up to a minute. A banner that was sent but not
   answered with 200 within 2 s is not repeated, because it may already be on the screen.
 - One connection attempt can hold the loop for about 0.3 s when nobody answers, at most one attempt per pass. Banners
   wait while a TV on/off effect runs, and are dropped if they cannot be started within about a minute.
 
-A banner is sent once when a state begins, and again only after it has been normal in between:
+The states are looked at once per second. A banner is sent once, as soon as a state begins, and again only after it has been normal in between:
 
-| Banner | Sent when | Must last | Normal again |
-|---|---|---|---|
-| Diffuser out of water | Diffuser status mode 5 | - | any other mode, silence does not count |
-| Diffuser water low | estimate falls to 15, 10, 5, 3 or 1 %, one banner each | - | refilled |
-| Diffuser offline | status polls stay unanswered while the board has WiFi | 30 s | it answers |
-| Humidity | below 35 % or above 70 % | 60 s | 37 % / 68 % |
-| Room temperature | below 18 °C or above 25 °C | 60 s | 18.5 °C / 24.5 °C |
-| Power supply, voltage | below 11 V or above 12.5 V | 3 s | 11.2 V / 12.3 V |
-| Power supply, current | above 3 A | 3 s | 2.8 A |
+| Banner | Sent when | Normal again |
+|---|---|---|
+| Diffuser out of water | Diffuser status mode 5 | any other mode, silence does not count |
+| Diffuser water low | estimate falls to 15, 10, 5, 3 or 1 %, one banner each | refilled |
+| Diffuser offline | 4 status polls in a row (about 20 s) stay unanswered while the board has WiFi | it answers |
+| Humidity | below 35 % or above 70 % | 37 % / 68 % |
+| Room temperature | below 18 °C or above 25 °C | 18.5 °C / 24.5 °C |
+| Power supply, voltage | below 11 V or above 12.5 V | 11.2 V / 12.3 V |
+| Power supply, current | above 3 A | 2.8 A |
 
 "Normal again" sends its own banner ("Back online", "OK again: 45.2 %"), but only if the problem was shown before.
 Out of water has none: the Diffuser leaves mode 5 for every new attempt, even with an empty tank.
 
-Two more banners do not report a problem:
+These banners do not report a problem:
 
-- **Welcome**: room temperature and humidity, about 20 s after the TV was turned on (not after a board restart).
+- **Welcome**: room temperature and humidity, about 12 s after the TV was turned on (not after a board restart).
 - **Perfume mode has finished**: `parfum_min` in `TELEM_DIFFUSER_STATUS` dropped to 0 at the planned time (15 s
   tolerance). An earlier end counts as cancelled and an end by empty tank as out of water; neither is announced. Dropped
   if the TV stays off for 10 minutes.
+- **Ambilight is on / off** (5 s on the screen): as soon as the stream starts or ends. The board calls it ended
+  after 5 s without a frame. Nothing is shown when it ends because the TV was turned off.
+- **Room light**, title `LUX ● ● ○`, message `Room Light` (5 s on the screen): the level in `TELEM_LUX` has changed. Level 1 is
+  `○ ○ ○`, level 4 is `● ● ●`. Not for the first level after a start, and not for changes while the TV is off.
 
 The water level is an estimate, not a measurement: `100 - usage_min * 100 / avg_min` from `TELEM_DIFFUSER_STATUS`, the
 same number the app shows. There is none before the first complete filling. If several levels were passed while the TV
 was off, only the present one is announced.
 
-These banners are held back until the TV sense pin has shown "on" for about 20 s, and are sent then if the problem is
+These banners are held back until the TV sense pin has shown "on" for about 12 s, and are sent then if the problem is
 still there. Without an INA219, and during `SET_POWER_TEST`, the supply is not judged. The states live in RAM, so a
 problem that is still there after a restart of the board is announced again.
 
 ### Testing a banner
 
-`SET_TEST_NOTIFY` (LEDsTools, SmartTV, "TV banners") stores one of the banners above, with "(test)" in the title. It then
+`SET_TEST_NOTIFY` (LEDsTools, SmartTV, "TV banners") stores one of the banners above, with "(test)" in the title (Room light: in the message). It then
 takes the normal way to the TV: queue, app start, retry. The watched states do not change and the TV sense pin is not
 checked, so a test with the TV off reports the real error.
 
@@ -468,6 +473,7 @@ checked, so a test with the TV off reports the real error.
 | 2 | Water is low (15 %) | 13 / 14 / 15 | Voltage too low / too high / OK again |
 | 3 / 4 / 5 | Diffuser out of water / offline / back online | 16 / 17 | Current too high / OK again |
 | 6 | Perfume mode has finished | 7 / 8 / 9 | Humidity too dry / too humid / OK again |
+| 18 / 19 | Ambilight on / off | 20 / 21 / 22 / 23 | Room Light, level 1 / 2 / 3 / 4 |
 
 Except for the welcome, the values are examples just outside the limits. ACK: `OK` stored, `BLOCKED` two banners are already
 waiting, `REJECTED` unknown kind. The banner is sent after the ACK, so the tool then asks with `kind=0`: `BLOCKED` still on its

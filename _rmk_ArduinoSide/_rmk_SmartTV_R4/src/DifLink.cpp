@@ -376,23 +376,28 @@ void Loop() {                                                        // receives
 /**
  * Locked, repeating task: polls DIFFUSER_STATUS_QUERY every
  * DIF_STATUS_CHECK_S and detects no-reply timeouts by comparing
- * LastStatusTime against LastRequestTime from the previous tick. On
- * timeout, marks DIF::State.Mode = DIF_MODE_NO_RESPONSE, drops the stale
- * parfum mirror, and flushes every pending relayed command so the app
- * isn't left waiting forever.
+ * LastStatusTime against LastRequestTime from the previous tick. A single
+ * lost answer is normal on WiFi, so only DIF_MISSED_MAX of them in a row
+ * mark DIF::State.Mode = DIF_MODE_NO_RESPONSE and drop the stale parfum
+ * mirror. Polls missed while our own WiFi is down say nothing about the
+ * diffuser and are not counted. Every missed poll flushes the pending
+ * relayed commands, so the app isn't left waiting forever.
  *
  * @param taskId Scheduler task id (unused, required by the task signature).
  * @returns void — polls status and detects no-reply timeouts as a side effect.
  */
-void StatusCheck(SCHED::TaskId taskId) {                            // periodic status poll + no-reply timeout detection
-    (void)taskId;                                                      // unused parameter, silence the warning
-    if (DIF::State.LastRequestTime != 0 && (int32_t)(DIF::State.LastStatusTime - DIF::State.LastRequestTime) < 0) { // the last poll was never answered (signed difference, safe across the millis() rollover)
-        DIF::State.Mode = DIF_MODE_NO_RESPONSE;                        // mark the diffuser as unresponsive
-        DIF::State.ParfumMin = 0;                                      // drop the now-stale parfum mirror
-
-        APP::updStatus("DIF::StatusCheck");                            // push the no-response state to the app
-        FlushPending(AckResult::UNREACHABLE);                          // resolve every pending relay as unreachable
-    }
+void StatusCheck(SCHED::TaskId taskId) {                              // periodic status poll + no-reply timeout detection
+    (void)taskId;                                                     // unused parameter, silence the warning
+    static uint8_t missed = 0;                                        // unanswered polls in a row
+    const bool unanswered = DIF::State.LastRequestTime != 0 && (int32_t)(DIF::State.LastStatusTime - DIF::State.LastRequestTime) < 0; // the last poll got no answer (signed difference, safe across the millis() rollover)
+    if (!unanswered || !NET::Connected_Cached()) missed = 0;          // it answers, or we cannot tell without our own WiFi
+    else if (missed < DIF_MISSED_MAX) missed++;                       // one more in a row
+    if (unanswered) FlushPending(AckResult::UNREACHABLE);             // resolve every pending relay as unreachable
+    if (missed >= DIF_MISSED_MAX) {                                   // silent for too long
+        DIF::State.Mode = DIF_MODE_NO_RESPONSE;                       // mark the diffuser as unresponsive
+        DIF::State.ParfumMin = 0;                                     // drop the now-stale parfum mirror
+        APP::updStatus("DIF::StatusCheck");                           // push the no-response state to the app
+    }                                                                 // end of the silent case
 
     DIF::State.LastRequestTime = TimeNow;                              // record this request's timestamp
     RequestStatus(false);                                              // issue the routine (non-verbose) status poll
@@ -827,7 +832,7 @@ const char* getStripStatusName(uint8_t status) {                    // looks up 
 void Debug() {                                                        // prints this module's settings and live state
     APP::termMsgLog(APP_LOG_INF, APP_SRC_DIF, "DIF", __func__, "==== DIFFUSER  link ===="); // section header
     APP::termMsgLog(APP_LOG_INF, APP_SRC_DIF, "DIF", __func__, "Port [%d] UDP timeout [%d] ms", DIF_UDP_PORT, DIF_UDP_TIMEOUT); // report port, UDP timeout
-    APP::termMsgLog(APP_LOG_INF, APP_SRC_DIF, "DIF", __func__, "Status poll [%d] s idle poll [%d] s", DIF_STATUS_CHECK_S, DIF_IDLE_CHECK_S); // report status poll, idle poll
+    APP::termMsgLog(APP_LOG_INF, APP_SRC_DIF, "DIF", __func__, "Status poll [%d] s offline after [%d] missed idle poll [%d] s", DIF_STATUS_CHECK_S, DIF_MISSED_MAX, DIF_IDLE_CHECK_S); // report status poll, offline limit, idle poll
     APP::termMsgLog(APP_LOG_INF, APP_SRC_DIF, "DIF", __func__, "Mode max [%d] effect count [%d] log slots [%d]", DIF_MODE_MAX, DIF_EFFECT_COUNT, DIF_LOG_INDEX_MAX); // report mode max, effect count, log slots
 
     APP::termMsgLog(APP_LOG_INF, APP_SRC_DIF, "DIF", __func__, "==== DIFFUSER  state ===="); // section header
